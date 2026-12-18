@@ -272,6 +272,23 @@ function secaoCompleta(doc, nomes) {
   return { titulo: L[ini].replace(/^##\s+/, "").trim(), corpo: L.slice(ini + 1, fim).join("\n").trim() };
 }
 
+// "## Tradução para revisão (PT)": tradução que o agente faz para o proprietário (não é publicada)
+function traducao(doc) {
+  const t = secaoCompleta(doc, ["Tradução para revisão"]);
+  if (!t) return null;
+  const notas = [], partes = [];
+  let atual = null;
+  for (const l of t.corpo.split("\n")) {
+    const m = l.match(/^###\s+(.+)$/);
+    if (m) { atual = { titulo: m[1].trim(), linhas: [] }; partes.push(atual); continue; }
+    const n = l.match(/^_Notas de idioma:?_?\s*:?\s*(.*?)_?$/i);
+    if (n) { notas.push(n[1].replace(/^:\s*/, "")); continue; }
+    if (atual) atual.linhas.push(l);
+  }
+  const secoes = partes.map((p) => ({ titulo: p.titulo, corpo: p.linhas.join("\n").trim() })).filter((p) => p.corpo);
+  return secoes.length ? { secoes, notas: notas.join(" ") } : null;
+}
+
 const SECOES_EDITAVEIS = [
   ["Roteiro", "Slides", "Telas", "Pantallas", "Screens"],
   ["Texto para voz"],
@@ -292,19 +309,21 @@ function blocoRevisao(slot, doc, controle) {
       `<button class="botao secundario" data-acao="abrir-rejeitar">Rejeitar</button></div>` +
       formRejeitar() + `</div>`;
   }
-  const secoes = SECOES_EDITAVEIS.map((n) => secaoCompleta(doc, n)).filter(Boolean);
+  const tr = traducao(doc);
+  const secoes = tr ? tr.secoes.map((x) => ({ titulo: `${x.titulo} (PT)`, corpo: x.corpo })) : SECOES_EDITAVEIS.map((n) => secaoCompleta(doc, n)).filter(Boolean);
   return `<div class="revisao" id="revisao"><h3>Sua revisão do texto</h3>` +
     `<p class="nota">Esta é uma proposta: nada foi gerado nem publicado. Leia a ideia, as telas, a legenda e a revisão do crítico abaixo. As imagens só são geradas depois que você aprovar o texto.</p>` + aviso +
     `<div class="acoes"><button class="botao" data-acao="aprovar-texto">Aprovar texto</button>` +
     `<button class="botao secundario" data-acao="abrir-sugerir">Sugerir mudanças</button>` +
     `<button class="botao secundario" data-acao="abrir-editar">Editar o texto</button>` +
     `<button class="botao secundario" data-acao="abrir-rejeitar">Rejeitar</button></div>` +
-    `<form class="form-revisao" id="f-sugerir" hidden><label>O que você quer mudar?<textarea name="texto" rows="4" required maxlength="4000" placeholder="Ex.: hook mais curto; trocar a receita da tela 3; legenda sem emoji"></textarea></label>` +
+    `<form class="form-revisao" id="f-sugerir" hidden><label>O que você quer mudar?<textarea name="texto" rows="4" required maxlength="4000" placeholder="Escreva em português. Ex.: hook mais curto; trocar a receita da tela 3; legenda sem emoji"></textarea></label>` +
     `<p class="nota">O agente reescreve seguindo suas sugestões, o crítico revisa de novo e a peça volta para você.</p>` +
     `<button class="botao" type="submit">Enviar sugestões</button></form>` +
     `<form class="form-revisao" id="f-editar" hidden>` +
     secoes.map((s, i) => `<label>${esc(s.titulo)}<textarea name="s${i}" data-titulo="${esc(s.titulo)}" rows="${Math.min(14, Math.max(4, s.corpo.split("\n").length + 2))}">${esc(s.corpo)}</textarea></label>`).join("") +
-    `<p class="nota">O agente troca essas partes pelo seu texto, sem reescrever. O crítico só confere fatos e regras; se algo não puder ser dito, ele avisa na revisão.</p>` +
+    (tr ? `<p class="nota">Edite em português. O agente passa o seu texto para o idioma da peça de forma natural e fiel, sem acrescentar ideias, e a tradução volta para você conferir. O crítico só confere fatos e regras; se algo não puder ser dito, ele avisa na revisão.</p>` :
+      `<p class="nota">O agente troca essas partes pelo seu texto, sem reescrever. O crítico só confere fatos e regras; se algo não puder ser dito, ele avisa na revisão.</p>`) +
     `<button class="botao" type="submit">Enviar meu texto</button></form>` +
     formRejeitar() + `</div>`;
 }
@@ -348,7 +367,7 @@ function ligarRevisao(slot, doc) {
   if (fE) fE.onsubmit = (ev) => {
     ev.preventDefault();
     const partes = [...fE.querySelectorAll("textarea")];
-    const original = Object.fromEntries(SECOES_EDITAVEIS.map((n) => secaoCompleta(doc, n)).filter(Boolean).map((s) => [s.titulo, s.corpo]));
+    const original = Object.fromEntries(partes.map((t) => [t.dataset.titulo, t.defaultValue.trim()]));
     const mudou = partes.filter((t) => t.value.trim() !== (original[t.dataset.titulo] || ""));
     if (!mudou.length) { alert("Você não mudou nada no texto."); return; }
     const md = mudou.map((t) => `## ${t.dataset.titulo}\n${t.value.trim()}`).join("\n\n");
@@ -371,6 +390,8 @@ async function telaPeca(id) {
   const vozDur = (vozSecao.match(/Duração estimada:\s*([^.(\n]+)/) || [])[1]?.trim() || "";
   const controle = linkAcoes("controle.yml");
   const telas = secaoCompleta(doc, ["Roteiro", "Slides", "Telas", "Pantallas", "Screens"]);
+  const tr = traducao(doc);
+  const idioma = { es: "espanhol", en: "inglês" }[((doc.match(/\|\s*3\.\s*Idioma\s*\|\s*([^|]+)\|/i) || [])[1] || "").trim().slice(0, 2).toLowerCase()] || "";
   const publicados = csv(await texto(`${base()}/memory/published_posts.csv`)).filter((r) => r.content_id === id && r.status === "publicado");
   const pub = publicados[0];
   const confirmado = (slot && slot.status === "publicado") || !!pub;
@@ -401,6 +422,10 @@ async function telaPeca(id) {
     `</div>` +
     blocoChecklist +
     (slot && ["revisar_texto", "aguardando_aprovacao"].includes(slot.status) ? blocoRevisao(slot, doc, controle) : "") +
+    (tr ? `<div class="traducao"><h3>Em português <small>(tradução para você; o que vai ao ar é o original abaixo)</small></h3>` +
+      tr.secoes.map((x) => `<h4>${esc(x.titulo)}</h4><div class="md">${MD.render(x.corpo)}</div>`).join("") +
+      (tr.notas ? `<p class="nota"><strong>Palavras locais:</strong> ${esc(tr.notas)}</p>` : "") + `</div>` : "") +
+    (tr ? `<h3 class="original">Original${idioma ? ` em ${esc(idioma)}` : ""} <small>(é o que vai ser publicado)</small></h3>` : "") +
     (slot?.status === "revisar_texto" && telas ? `<h3>${esc(telas.titulo)}</h3><div class="md">${MD.render(telas.corpo)}</div>` : "") +
     (voz ? `<h3>Texto para voz${vozDur ? ` <small>(${esc(vozDur)})</small>` : ""}</h3><pre class="legenda">${esc(voz)}</pre>` : "") +
     (legenda ? `<h3>Legenda</h3><pre class="legenda">${esc(paraCopiar)}</pre>` : "") +
