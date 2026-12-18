@@ -38,6 +38,30 @@ async function gh(caminho, { tipo = "json" } = {}) {
   return r.json();
 }
 
+// Dispara uma rotina do agente (workflow_dispatch). Exige a permissão "Actions: Read and write" na chave.
+async function disparar(arquivo, inputs) {
+  const r = await fetch(`${API}/repos/${cfg.repo}/actions/workflows/${arquivo}/dispatches`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + cfg.token,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ref: RAMO, inputs }),
+  });
+  if (r.status === 204) return;
+  if (r.status === 401) throw new ErroGitHub("A chave foi recusada pelo GitHub (expirou ou foi revogada). Gere outra em Ajustes.");
+  if (r.status === 403 || r.status === 404) throw new ErroGitHub("A chave não tem permissão para acionar o agente. No GitHub, edite a chave e acrescente “Actions: Read and write” (veja Ajustes).");
+  if (r.status === 422) throw new ErroGitHub("O GitHub não aceitou o pedido (a rotina pode ainda não existir no ramo main). Tente de novo depois do merge.");
+  throw new ErroGitHub(`O GitHub respondeu ${r.status}. Tente de novo em instantes.`);
+}
+const linkAcoes = (arquivo) => `https://github.com/${cfg.repo}/actions/workflows/${arquivo}`;
+
+// registro (só neste aparelho) do último pedido enviado por peça, para mostrar "em andamento"
+const chaveEnvio = (id) => `agente.envio.${cfg.marca}.${id}`;
+const lerEnvio = (id) => { try { return JSON.parse(localStorage.getItem(chaveEnvio(id)) || "null"); } catch { return null; } };
+
 const cache = { arvore: null, textos: new Map(), blobs: new Map() };
 
 async function arvore() {
@@ -118,7 +142,7 @@ function quando(iso, mercado) {
 
 const STATUS = {
   planejado: ["Planejado", "neutro"], em_producao: ["Em produção", "neutro"],
-  aguardando_aprovacao: ["Esperando você", "atencao"], aprovado: ["Aprovado", "ok"],
+  revisar_texto: ["Revisar texto", "atencao"], aguardando_aprovacao: ["Aprovar visual", "atencao"], aprovado: ["Aprovado", "ok"],
   agendado: ["Agendado", "ok"], publicado: ["Publicado", "feito"], cancelado: ["Cancelado", "feito"],
 };
 const selo = (s) => { const [t, c] = STATUS[s] || [s, "neutro"]; return `<span class="selo selo-${c}">${esc(t)}</span>`; };
@@ -185,6 +209,7 @@ async function telaInicio() {
     texto(`${base()}/memory/decisions_log.md`),
   ]);
   const agora = Date.now() - 6 * 3600e3;
+  const textos = cal.filter((r) => r.status === "revisar_texto");
   const esperando = cal.filter((r) => r.status === "aguardando_aprovacao");
   const proximas = cal.filter((r) => ["aprovado", "agendado"].includes(r.status) && r.q.data.getTime() >= agora).slice(0, 5);
   const decisoes = log.split("\n").filter((l) => l.startsWith("- ") && l.includes("aguardando_aprovacao"));
@@ -195,7 +220,10 @@ async function telaInicio() {
 
   tela.innerHTML =
     (pausa ? '<div class="cartao aviso"><strong>⏸ Agente pausado.</strong> Nada é produzido até você retomar (Ajustes → Controle no GitHub).</div>' : "") +
-    `<section class="cartao"><h2>Esperando sua aprovação <span class="contador">${esperando.length}</span></h2>` +
+    `<section class="cartao"><h2>Textos para revisar <span class="contador">${textos.length}</span></h2>` +
+    (textos.length ? `<ul class="lista">${textos.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhuma proposta de texto esperando você.</p>') +
+    `<p><a class="botao secundario" href="#pedir">+ Pedir um criativo</a></p></section>` +
+    `<section class="cartao"><h2>Visual para aprovar <span class="contador">${esperando.length}</span></h2>` +
     (esperando.length ? `<ul class="lista">${esperando.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nada esperando você.</p>') + "</section>" +
     `<section class="cartao"><h2>Próximas postagens</h2>` +
     (proximas.length ? `<ul class="lista">${proximas.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhuma peça aprovada para os próximos dias.</p>') + "</section>" +
@@ -208,7 +236,7 @@ async function telaInicio() {
 async function telaCalendario() {
   const cal = await calendario();
   const agora = Date.now() - 6 * 3600e3;
-  const futuras = cal.filter((r) => r.q.data.getTime() >= agora || r.status === "aguardando_aprovacao");
+  const futuras = cal.filter((r) => r.q.data.getTime() >= agora || ["revisar_texto", "aguardando_aprovacao"].includes(r.status));
   const passadas = cal.filter((r) => !futuras.includes(r)).reverse();
   tela.innerHTML =
     `<section class="cartao"><h2>Próximas</h2>${futuras.length ? `<ul class="lista">${futuras.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Calendário vazio.</p>'}</section>` +
@@ -234,6 +262,101 @@ function passosPostagem(slot, temVoz) {
   return p;
 }
 
+// seção "## Título" do markdown, com o título exato (para editar e devolver igual)
+function secaoCompleta(doc, nomes) {
+  const L = doc.replace(/\r/g, "").split("\n");
+  const ini = L.findIndex((l) => nomes.some((n) => new RegExp("^##\\s+" + n, "i").test(l)));
+  if (ini < 0) return null;
+  let fim = L.findIndex((l, k) => k > ini && /^##\s/.test(l));
+  if (fim < 0) fim = L.length;
+  return { titulo: L[ini].replace(/^##\s+/, "").trim(), corpo: L.slice(ini + 1, fim).join("\n").trim() };
+}
+
+const SECOES_EDITAVEIS = [
+  ["Roteiro", "Slides", "Telas", "Pantallas", "Screens"],
+  ["Texto para voz"],
+  ["Legenda", "Leyenda", "Caption"],
+];
+
+function blocoRevisao(slot, doc, controle) {
+  const envio = lerEnvio(slot.content_id);
+  const recente = envio && Date.now() - envio.em < 30 * 60e3;
+  const aviso = recente ?
+    `<p class="enviado" id="enviado">⏳ Você enviou “${esc(envio.oque)}” às ${new Date(envio.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. ` +
+    `O agente leva de 2 a 10 minutos; depois toque em ↻. <a href="${esc(linkAcoes(envio.arquivo))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a></p>` :
+    '<p class="enviado" id="enviado" hidden></p>';
+  if (slot.status === "aguardando_aprovacao") {
+    return `<div class="revisao" id="revisao"><h3>Aprovar o visual</h3>` +
+      `<p class="nota">O texto já foi aprovado por você e as imagens foram geradas. Confira as imagens acima.</p>` + aviso +
+      `<div class="acoes"><button class="botao" data-acao="aprovar">Aprovar visual</button>` +
+      `<button class="botao secundario" data-acao="abrir-rejeitar">Rejeitar</button></div>` +
+      formRejeitar() + `</div>`;
+  }
+  const secoes = SECOES_EDITAVEIS.map((n) => secaoCompleta(doc, n)).filter(Boolean);
+  return `<div class="revisao" id="revisao"><h3>Sua revisão do texto</h3>` +
+    `<p class="nota">Esta é uma proposta: nada foi gerado nem publicado. Leia a ideia, as telas, a legenda e a revisão do crítico abaixo. As imagens só são geradas depois que você aprovar o texto.</p>` + aviso +
+    `<div class="acoes"><button class="botao" data-acao="aprovar-texto">Aprovar texto</button>` +
+    `<button class="botao secundario" data-acao="abrir-sugerir">Sugerir mudanças</button>` +
+    `<button class="botao secundario" data-acao="abrir-editar">Editar o texto</button>` +
+    `<button class="botao secundario" data-acao="abrir-rejeitar">Rejeitar</button></div>` +
+    `<form class="form-revisao" id="f-sugerir" hidden><label>O que você quer mudar?<textarea name="texto" rows="4" required maxlength="4000" placeholder="Ex.: hook mais curto; trocar a receita da tela 3; legenda sem emoji"></textarea></label>` +
+    `<p class="nota">O agente reescreve seguindo suas sugestões, o crítico revisa de novo e a peça volta para você.</p>` +
+    `<button class="botao" type="submit">Enviar sugestões</button></form>` +
+    `<form class="form-revisao" id="f-editar" hidden>` +
+    secoes.map((s, i) => `<label>${esc(s.titulo)}<textarea name="s${i}" data-titulo="${esc(s.titulo)}" rows="${Math.min(14, Math.max(4, s.corpo.split("\n").length + 2))}">${esc(s.corpo)}</textarea></label>`).join("") +
+    `<p class="nota">O agente troca essas partes pelo seu texto, sem reescrever. O crítico só confere fatos e regras; se algo não puder ser dito, ele avisa na revisão.</p>` +
+    `<button class="botao" type="submit">Enviar meu texto</button></form>` +
+    formRejeitar() + `</div>`;
+}
+
+const formRejeitar = () =>
+  `<form class="form-revisao" id="f-rejeitar" hidden><label>Por que rejeitar?<textarea name="motivo" rows="3" required maxlength="1000" placeholder="O motivo vira aprendizado para as próximas peças"></textarea></label>` +
+  `<button class="botao perigo" type="submit">Rejeitar a peça</button></form>`;
+
+function ligarRevisao(slot, doc) {
+  const id = slot.content_id, caixa = $("#revisao");
+  if (!caixa) return;
+  const travar = (sim) => caixa.querySelectorAll("button").forEach((b) => (b.disabled = sim));
+  const enviar = async (oque, arquivo, inputs, botao) => {
+    const rot = botao.textContent;
+    travar(true); botao.textContent = "Enviando…";
+    try {
+      await disparar(arquivo, { marca: cfg.marca, peca: id, ...inputs });
+      localStorage.setItem(chaveEnvio(id), JSON.stringify({ oque, arquivo, em: Date.now() }));
+      caixa.querySelectorAll("form").forEach((f) => (f.hidden = true));
+      const av = $("#enviado");
+      av.hidden = false;
+      av.innerHTML = `✅ Enviado: “${esc(oque)}”. O agente leva de 2 a 10 minutos; depois toque em ↻. <a href="${esc(linkAcoes(arquivo))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
+      botao.textContent = "Enviado ✓";
+    } catch (e) {
+      botao.textContent = rot;
+      travar(false);
+      alert(e.message);
+    }
+  };
+  const mostrar = (fid) => caixa.querySelectorAll("form").forEach((f) => { f.hidden = f.id !== fid || !f.hidden; if (!f.hidden) f.querySelector("textarea")?.focus(); });
+  caixa.querySelectorAll("[data-acao]").forEach((b) => (b.onclick = () => {
+    const a = b.dataset.acao;
+    if (a === "aprovar-texto") {
+      if (confirm(`Aprovar o texto de ${id}? O agente gera as imagens e a peça volta para você aprovar o visual.`)) enviar("aprovar texto", "controle.yml", { acao: "aprovar_texto" }, b);
+    } else if (a === "aprovar") {
+      if (confirm(`Aprovar o visual de ${id}? Ela fica pronta para postar.`)) enviar("aprovar visual", "controle.yml", { acao: "aprovar" }, b);
+    } else mostrar("f-" + a.replace("abrir-", ""));
+  }));
+  const fS = $("#f-sugerir"), fE = $("#f-editar"), fR = $("#f-rejeitar");
+  if (fS) fS.onsubmit = (ev) => { ev.preventDefault(); const t = fS.texto.value.trim(); if (t) enviar("sugestões", "agente-claude.yml", { rotina: "revisar", texto: t }, fS.querySelector("button")); };
+  if (fE) fE.onsubmit = (ev) => {
+    ev.preventDefault();
+    const partes = [...fE.querySelectorAll("textarea")];
+    const original = Object.fromEntries(SECOES_EDITAVEIS.map((n) => secaoCompleta(doc, n)).filter(Boolean).map((s) => [s.titulo, s.corpo]));
+    const mudou = partes.filter((t) => t.value.trim() !== (original[t.dataset.titulo] || ""));
+    if (!mudou.length) { alert("Você não mudou nada no texto."); return; }
+    const md = mudou.map((t) => `## ${t.dataset.titulo}\n${t.value.trim()}`).join("\n\n");
+    enviar("meu texto", "agente-claude.yml", { rotina: "editar", texto: md }, fE.querySelector("button"));
+  };
+  if (fR) fR.onsubmit = (ev) => { ev.preventDefault(); const m = fR.motivo.value.trim(); if (m) enviar("rejeitar", "controle.yml", { acao: "rejeitar", motivo: m }, fR.querySelector("button")); };
+}
+
 async function telaPeca(id) {
   const [cal, achado] = await Promise.all([calendario(), acharPeca(id)]);
   const slot = cal.find((r) => r.content_id === id);
@@ -246,13 +369,14 @@ async function telaPeca(id) {
   const vozSecao = MD.secao(doc, ["Texto para voz"]);
   const voz = vozSecao.split(/\n\s*\n/)[0].trim();
   const vozDur = (vozSecao.match(/Duração estimada:\s*([^.(\n]+)/) || [])[1]?.trim() || "";
-  const controle = `https://github.com/${cfg.repo}/actions/workflows/controle.yml`;
+  const controle = linkAcoes("controle.yml");
+  const telas = secaoCompleta(doc, ["Roteiro", "Slides", "Telas", "Pantallas", "Screens"]);
   const publicados = csv(await texto(`${base()}/memory/published_posts.csv`)).filter((r) => r.content_id === id && r.status === "publicado");
   const pub = publicados[0];
   const confirmado = (slot && slot.status === "publicado") || !!pub;
   const passos = passosPostagem(slot, !!slot?.voz);
   const marcados = lerCheck(id);
-  const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && slot.status !== "aguardando_aprovacao";
+  const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && !["aguardando_aprovacao", "revisar_texto"].includes(slot.status);
   const quandoPub = pub ? new Date(pub.published_at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   const blocoChecklist = !mostrarChecklist ? "" :
     `<div class="checklist" id="checklist"><h3>Checklist para postar</h3>` +
@@ -276,13 +400,14 @@ async function telaPeca(id) {
     (voz ? `<button class="botao secundario" id="copiar-voz">Copiar texto para voz</button>` : "") +
     `</div>` +
     blocoChecklist +
-    (slot && slot.status === "aguardando_aprovacao" ?
-      `<div class="cartao-interno"><p><strong>Para aprovar ou rejeitar:</strong> abra o Controle no GitHub → <em>Run workflow</em> → ação <code>aprovar</code> (ou <code>rejeitar</code> com o motivo), marca <code>${esc(cfg.marca)}</code>, peça <code>${esc(id)}</code>.</p>` +
-      `<p><a class="botao" href="${esc(controle)}" target="_blank" rel="noopener noreferrer">Abrir o Controle no GitHub</a></p></div>` : "") +
+    (slot && ["revisar_texto", "aguardando_aprovacao"].includes(slot.status) ? blocoRevisao(slot, doc, controle) : "") +
+    (slot?.status === "revisar_texto" && telas ? `<h3>${esc(telas.titulo)}</h3><div class="md">${MD.render(telas.corpo)}</div>` : "") +
     (voz ? `<h3>Texto para voz${vozDur ? ` <small>(${esc(vozDur)})</small>` : ""}</h3><pre class="legenda">${esc(voz)}</pre>` : "") +
     (legenda ? `<h3>Legenda</h3><pre class="legenda">${esc(paraCopiar)}</pre>` : "") +
     `</section>` +
-    `<section class="cartao"><details><summary><h2>Peça completa (briefing e revisão)</h2></summary><div class="md">${MD.render(doc)}</div></details></section>`;
+    `<section class="cartao"><details${slot?.status === "revisar_texto" ? " open" : ""}><summary><h2>Peça completa (ideia, briefing e revisão do crítico)</h2></summary><div class="md">${MD.render(doc)}</div></details></section>`;
+
+  if (slot && ["revisar_texto", "aguardando_aprovacao"].includes(slot.status)) ligarRevisao(slot, doc);
 
   const marcar = (k) => { gravarCheck(id, k, true); const cb = tela.querySelector(`[data-passo="${k}"]`); if (cb) cb.checked = true; };
   tela.querySelectorAll("[data-passo]").forEach((cb) => (cb.onchange = () => {
@@ -324,6 +449,39 @@ async function telaPeca(id) {
       }
     };
   } catch (e) { caixa.innerHTML = `<p class="alerta">${esc(e.message)}</p>`; }
+}
+
+async function telaPedir() {
+  const mk = await texto(`${base()}/marca.json`).then((t) => (t ? JSON.parse(t) : {})).catch(() => ({}));
+  const mercados = Object.entries(mk.mercados || {}).filter(([, v]) => v && v.ativo).map(([k]) => k);
+  const envio = lerEnvio("_pedido");
+  tela.innerHTML =
+    `<p><a href="#inicio" class="voltar">← Início</a></p>` +
+    `<section class="cartao"><h2>Pedir um criativo</h2>` +
+    `<form class="form-revisao" id="f-pedir">` +
+    `<label>Formato<select name="formato"><option value="">O agente escolhe</option><option>Reels</option><option>Carrossel</option><option>Post</option><option>Stories</option></select></label>` +
+    (mercados.length ? `<label>Mercado<select name="mercado"><option value="">O agente escolhe</option>${mercados.map((m) => `<option>${esc(m)}</option>`).join("")}</select></label>` : "") +
+    `<label>O que você quer?<textarea name="pedido" rows="4" maxlength="1500" placeholder="Ex.: carrossel sobre café da manhã rápido para quem sai cedo"></textarea></label>` +
+    `<p class="nota">O agente cria a ideia e o texto (sem imagens) e manda para você revisar em “Textos para revisar”. Nada é publicado. Ele segue os fatos do produto e as regras da marca; se o pedido pedir algo que não pode ser dito, ele explica na revisão.</p>` +
+    `<button class="botao" type="submit">Enviar pedido</button></form>` +
+    `<p class="enviado" id="enviado"${envio && Date.now() - envio.em < 60 * 60e3 ? "" : " hidden"}>${envio ? `⏳ Último pedido enviado às ${new Date(envio.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. A proposta leva de 5 a 15 minutos para aparecer.` : ""}</p>` +
+    `</section>`;
+  const f = $("#f-pedir");
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const partes = [f.formato.value, f.mercado?.value ? "para " + f.mercado.value : "", f.pedido.value.trim()].filter(Boolean);
+    const pedido = partes.join(" · ");
+    if (!pedido) { alert("Escreva o que você quer ou escolha formato/mercado."); return; }
+    const b = f.querySelector("button");
+    b.disabled = true; b.textContent = "Enviando…";
+    try {
+      await disparar("agente-claude.yml", { rotina: "producao", marca: cfg.marca, pedido });
+      localStorage.setItem(chaveEnvio("_pedido"), JSON.stringify({ oque: pedido, arquivo: "agente-claude.yml", em: Date.now() }));
+      b.textContent = "Enviado ✓";
+      const av = $("#enviado"); av.hidden = false;
+      av.innerHTML = `✅ Pedido enviado. Em 5 a 15 minutos a proposta aparece em “Textos para revisar” no Início (toque em ↻). <a href="${esc(linkAcoes("agente-claude.yml"))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
+    } catch (e) { b.disabled = false; b.textContent = "Enviar pedido"; alert(e.message); }
+  };
 }
 
 async function telaNumeros() {
@@ -413,9 +571,9 @@ function telaAjustes(msg = "") {
       <label>Chave de acesso (token)<input name="token" type="password" placeholder="${temToken ? "•••••• (salva neste aparelho)" : "github_pat_…"}" spellcheck="false" autocapitalize="off"></label>
       <button class="botao" type="submit">Salvar e testar</button>
     </form>
-    <p class="nota">A chave fica salva só neste aparelho e vai só para o GitHub. Use uma chave <strong>fine-grained</strong>, apenas para o repositório do agente, com <strong>Contents: Read-only</strong>.</p>
+    <p class="nota">A chave fica salva só neste aparelho e vai só para o GitHub. Use uma chave <strong>fine-grained</strong>, apenas para o repositório do agente, com <strong>Contents: Read-only</strong> e <strong>Actions: Read and write</strong>. A segunda permissão é o que deixa os botões (aprovar, sugerir, editar, rejeitar, pedir criativo) acionarem o agente; sem ela o app só mostra.</p>
     ${temToken ? '<p><button class="botao secundario" id="sair">Apagar a chave deste aparelho</button></p>' : ""}</section>` +
-    `<section class="cartao"><h2>Controle</h2><p>Pausar, retomar, aprovar ou rejeitar peças é feito no GitHub (Actions → Controle do agente → Run workflow).</p>
+    `<section class="cartao"><h2>Controle</h2><p>Aprovar, sugerir, editar e rejeitar ficam na tela de cada peça. Pausar e retomar o agente continuam no GitHub (Actions → Controle do agente → Run workflow).</p>
     <p><a class="botao secundario" href="https://github.com/${esc(cfg.repo)}/actions/workflows/controle.yml" target="_blank" rel="noopener noreferrer">Abrir o Controle no GitHub</a></p></section>`;
   $("#form-ajustes").onsubmit = async (ev) => {
     ev.preventDefault();
@@ -438,11 +596,11 @@ function telaAjustes(msg = "") {
 
 // ---------- navegação ----------
 
-const ROTAS = { inicio: telaInicio, calendario: telaCalendario, numeros: telaNumeros, relatorios: telaRelatorios };
+const ROTAS = { inicio: telaInicio, calendario: telaCalendario, numeros: telaNumeros, relatorios: telaRelatorios, pedir: telaPedir };
 
 async function rotear() {
   const [aba, arg] = location.hash.replace(/^#/, "").split("/");
-  const atual = aba === "peca" ? "calendario" : aba === "relatorio" ? "relatorios" : (aba || "inicio");
+  const atual = aba === "peca" ? "calendario" : aba === "relatorio" ? "relatorios" : aba === "pedir" ? "inicio" : (aba || "inicio");
   document.querySelectorAll("#abas button").forEach((b) => {
     if (b.dataset.aba === atual) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
