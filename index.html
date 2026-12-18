@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#F2542D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Agente">
+<title>Agente</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topo">
+  <div class="topo-linha">
+    <h1 id="titulo">Agente</h1>
+    <select id="marca" aria-label="Marca" hidden></select>
+    <button id="atualizar" class="icone" aria-label="Atualizar" title="Atualizar">↻</button>
+  </div>
+  <p id="estado" class="estado" role="status"></p>
+</header>
+
+<main id="tela" tabindex="-1"></main>
+
+<nav class="abas" id="abas" hidden>
+  <button data-aba="inicio" aria-current="page"><span aria-hidden="true">⌂</span>Início</button>
+  <button data-aba="calendario"><span aria-hidden="true">▦</span>Calendário</button>
+  <button data-aba="numeros"><span aria-hidden="true">▤</span>Números</button>
+  <button data-aba="relatorios"><span aria-hidden="true">☰</span>Relatórios</button>
+  <button data-aba="ajustes"><span aria-hidden="true">⚙</span>Ajustes</button>
+</nav>
+
+<script src="md.js"></script>
+<script src="graficos.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
