@@ -220,6 +220,10 @@ async function telaPeca(id) {
   const legenda = MD.secao(doc, ["Legenda", "Leyenda", "Caption"]);
   const hashtags = (doc.match(/\|\s*10\.\s*Hashtags\s*\|\s*([^|]+)\|/i) || [])[1]?.trim() || "";
   const paraCopiar = [legenda, hashtags].filter(Boolean).join("\n\n");
+  // texto para o gerador de voz: só o 1º parágrafo da seção (a linha "Duração estimada" fica de fora)
+  const vozSecao = MD.secao(doc, ["Texto para voz"]);
+  const voz = vozSecao.split(/\n\s*\n/)[0].trim();
+  const vozDur = (vozSecao.match(/Duração estimada:\s*([^.(\n]+)/) || [])[1]?.trim() || "";
   const controle = `https://github.com/${cfg.repo}/actions/workflows/controle.yml`;
 
   tela.innerHTML =
@@ -230,14 +234,20 @@ async function telaPeca(id) {
     `<div class="acoes">` +
     (achado.midias.length ? `<button class="botao" id="compartilhar">Salvar / compartilhar mídia</button>` : "") +
     (paraCopiar ? `<button class="botao secundario" id="copiar">Copiar legenda + hashtags</button>` : "") +
+    (voz ? `<button class="botao secundario" id="copiar-voz">Copiar texto para voz</button>` : "") +
     `</div>` +
     (slot && slot.status === "aguardando_aprovacao" ?
       `<div class="cartao-interno"><p><strong>Para aprovar ou rejeitar:</strong> abra o Controle no GitHub → <em>Run workflow</em> → ação <code>aprovar</code> (ou <code>rejeitar</code> com o motivo), marca <code>${esc(cfg.marca)}</code>, peça <code>${esc(id)}</code>.</p>` +
       `<p><a class="botao" href="${esc(controle)}" target="_blank" rel="noopener noreferrer">Abrir o Controle no GitHub</a></p></div>` : "") +
+    (voz ? `<h3>Texto para voz${vozDur ? ` <small>(${esc(vozDur)})</small>` : ""}</h3><pre class="legenda">${esc(voz)}</pre>` : "") +
     (legenda ? `<h3>Legenda</h3><pre class="legenda">${esc(paraCopiar)}</pre>` : "") +
     `</section>` +
     `<section class="cartao"><details><summary><h2>Peça completa (briefing e revisão)</h2></summary><div class="md">${MD.render(doc)}</div></details></section>`;
 
+  if (voz) $("#copiar-voz").onclick = async () => {
+    try { await navigator.clipboard.writeText(voz); $("#copiar-voz").textContent = "Copiado ✓"; }
+    catch { $("#copiar-voz").textContent = "Não deu: selecione o texto abaixo"; }
+  };
   if (paraCopiar) $("#copiar").onclick = async () => {
     try { await navigator.clipboard.writeText(paraCopiar); $("#copiar").textContent = "Copiado ✓"; }
     catch { $("#copiar").textContent = "Não deu: selecione o texto abaixo"; }
