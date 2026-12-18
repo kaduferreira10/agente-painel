@@ -166,8 +166,9 @@ async function pausada() {
 // ---------- telas ----------
 
 function linhaPeca(r) {
+  const aguardandoConfirmacao = r.status !== "publicado" && lerCheck(r.content_id).postado;
   return `<li><button class="item" data-peca="${esc(r.content_id)}">` +
-    `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong><span class="selos">${r.voz === null || r.status === "publicado" || r.status === "cancelado" ? "" : r.voz ? '<span class="selo selo-ok">🎙 com voz</span>' : '<span class="selo selo-atencao">sem voz</span>'}${selo(r.status)}</span></span>` +
+    `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong><span class="selos">${r.voz === null || r.status === "publicado" || r.status === "cancelado" ? "" : r.voz ? '<span class="selo selo-ok">🎙 com voz</span>' : '<span class="selo selo-atencao">sem voz</span>'}${aguardandoConfirmacao ? '<span class="selo selo-neutro">postado ✓ (confirmando)</span>' : selo(r.status)}</span></span>` +
     `<span class="item-sub">${esc(r.q.texto)}</span>` +
     `<span class="item-sub">${esc(r.format)} · ${esc(r.market)}${r.hypothesis_id ? " · testa " + esc(r.hypothesis_id) : ""}</span></button></li>`;
 }
@@ -215,6 +216,24 @@ async function telaCalendario() {
   ligarPecas();
 }
 
+// ---------- checklist de postagem (salvo só neste aparelho) ----------
+
+const chaveCheck = (id) => `agente.check.${cfg.marca}.${id}`;
+const lerCheck = (id) => { try { return JSON.parse(localStorage.getItem(chaveCheck(id)) || "{}"); } catch { return {}; } };
+const gravarCheck = (id, k, v) => { const c = lerCheck(id); c[k] = v; localStorage.setItem(chaveCheck(id), JSON.stringify(c)); };
+
+function passosPostagem(slot, temVoz) {
+  const reels = slot && slot.format === "reels";
+  const p = [
+    ["midia", reels ? "Baixar o vídeo" : "Baixar as imagens (na ordem 01, 02, 03…)"],
+    ["legenda", "Copiar a legenda + hashtags e colar no Instagram"],
+  ];
+  if (reels && temVoz) p.push(["ia", "Ativar a etiqueta de IA (Configurações avançadas), porque a voz é de IA"]);
+  if (slot) p.push(["horario", `Postar perto do horário: ${slot.q.texto}`]);
+  p.push(["postado", "Publiquei no Instagram"]);
+  return p;
+}
+
 async function telaPeca(id) {
   const [cal, achado] = await Promise.all([calendario(), acharPeca(id)]);
   const slot = cal.find((r) => r.content_id === id);
@@ -228,6 +247,21 @@ async function telaPeca(id) {
   const voz = vozSecao.split(/\n\s*\n/)[0].trim();
   const vozDur = (vozSecao.match(/Duração estimada:\s*([^.(\n]+)/) || [])[1]?.trim() || "";
   const controle = `https://github.com/${cfg.repo}/actions/workflows/controle.yml`;
+  const publicados = csv(await texto(`${base()}/memory/published_posts.csv`)).filter((r) => r.content_id === id && r.status === "publicado");
+  const pub = publicados[0];
+  const confirmado = (slot && slot.status === "publicado") || !!pub;
+  const passos = passosPostagem(slot, !!slot?.voz);
+  const marcados = lerCheck(id);
+  const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && slot.status !== "aguardando_aprovacao";
+  const quandoPub = pub ? new Date(pub.published_at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  const blocoChecklist = !mostrarChecklist ? "" :
+    `<div class="checklist" id="checklist"><h3>Checklist para postar</h3>` +
+    (confirmado ?
+      `<p class="confirmado">✅ <strong>Publicado</strong>${quandoPub ? ` em ${esc(quandoPub)}` : ""}, confirmado pela coleta.` +
+      (pub?.permalink && /^https:\/\/www\.instagram\.com\//.test(pub.permalink) ? ` <a href="${esc(pub.permalink)}" target="_blank" rel="noopener noreferrer">Ver no Instagram</a>` : "") + `</p>` :
+      `<ul>${passos.map(([k, t]) => `<li><label><input type="checkbox" data-passo="${k}"${marcados[k] ? " checked" : ""}> ${esc(t)}</label></li>`).join("")}</ul>` +
+      `<p class="nota" id="aviso-postado"${marcados.postado ? "" : " hidden"}>Marcado como postado neste aparelho. A coleta confirma sozinha na manhã seguinte (ela reconhece o post pela legenda).</p>`) +
+    `</div>`;
 
   tela.innerHTML =
     `<p><a href="#calendario" class="voltar">← Calendário</a></p>` +
@@ -241,6 +275,7 @@ async function telaPeca(id) {
     (paraCopiar ? `<button class="botao secundario" id="copiar">Copiar legenda + hashtags</button>` : "") +
     (voz ? `<button class="botao secundario" id="copiar-voz">Copiar texto para voz</button>` : "") +
     `</div>` +
+    blocoChecklist +
     (slot && slot.status === "aguardando_aprovacao" ?
       `<div class="cartao-interno"><p><strong>Para aprovar ou rejeitar:</strong> abra o Controle no GitHub → <em>Run workflow</em> → ação <code>aprovar</code> (ou <code>rejeitar</code> com o motivo), marca <code>${esc(cfg.marca)}</code>, peça <code>${esc(id)}</code>.</p>` +
       `<p><a class="botao" href="${esc(controle)}" target="_blank" rel="noopener noreferrer">Abrir o Controle no GitHub</a></p></div>` : "") +
@@ -249,12 +284,17 @@ async function telaPeca(id) {
     `</section>` +
     `<section class="cartao"><details><summary><h2>Peça completa (briefing e revisão)</h2></summary><div class="md">${MD.render(doc)}</div></details></section>`;
 
+  const marcar = (k) => { gravarCheck(id, k, true); const cb = tela.querySelector(`[data-passo="${k}"]`); if (cb) cb.checked = true; };
+  tela.querySelectorAll("[data-passo]").forEach((cb) => (cb.onchange = () => {
+    gravarCheck(id, cb.dataset.passo, cb.checked);
+    if (cb.dataset.passo === "postado") $("#aviso-postado").hidden = !cb.checked;
+  }));
   if (voz) $("#copiar-voz").onclick = async () => {
     try { await navigator.clipboard.writeText(voz); $("#copiar-voz").textContent = "Copiado ✓"; }
     catch { $("#copiar-voz").textContent = "Não deu: selecione o texto abaixo"; }
   };
   if (paraCopiar) $("#copiar").onclick = async () => {
-    try { await navigator.clipboard.writeText(paraCopiar); $("#copiar").textContent = "Copiado ✓"; }
+    try { await navigator.clipboard.writeText(paraCopiar); $("#copiar").textContent = "Copiado ✓"; marcar("legenda"); }
     catch { $("#copiar").textContent = "Não deu: selecione o texto abaixo"; }
   };
 
@@ -272,13 +312,13 @@ async function telaPeca(id) {
         const img = document.createElement("img"); img.src = it.url; img.alt = `${id} ${nome}`; img.loading = "lazy"; fig.append(img);
       }
       const cap = document.createElement("figcaption");
-      const a = document.createElement("a"); a.href = it.url; a.download = `${id}_${nome}`; a.textContent = `${nome} ↓`;
+      const a = document.createElement("a"); a.href = it.url; a.download = `${id}_${nome}`; a.textContent = `${nome} ↓`; a.addEventListener("click", () => marcar("midia"));
       cap.append(a); fig.append(cap); caixa.append(fig);
     }
     $("#compartilhar").onclick = async () => {
       const arquivos = itens.map((it) => new File([it.blob], `${id}_${it.p.split("/").pop()}`, { type: it.blob.type }));
       if (navigator.canShare && navigator.canShare({ files: arquivos })) {
-        try { await navigator.share({ files: arquivos }); } catch (e) { if (e.name !== "AbortError") alert("Não deu para compartilhar: " + e.message); }
+        try { await navigator.share({ files: arquivos }); marcar("midia"); } catch (e) { if (e.name !== "AbortError") alert("Não deu para compartilhar: " + e.message); }
       } else {
         alert("Este navegador não compartilha arquivos. Toque no nome de cada arquivo (↓) para baixar, ou segure a imagem para salvar.");
       }
