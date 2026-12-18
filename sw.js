@@ -1,6 +1,6 @@
 // Guarda só os arquivos do app (para abrir rápido e funcionar como app instalado).
 // Nunca guarda dados do GitHub: as chamadas para api.github.com passam direto.
-const VERSAO = "agente-v2";
+const VERSAO = "agente-v3";
 const ARQUIVOS = ["./", "index.html", "style.css", "app.js", "md.js", "graficos.js", "manifest.webmanifest",
   "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 

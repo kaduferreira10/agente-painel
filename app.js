@@ -140,8 +140,11 @@ async function marcas() {
 }
 
 async function calendario() {
+  const arv = await arvore();
+  // Reels: tem voz se existe <lote>/audio/<ID>_voz.* (convenção do agente)
+  const comVoz = (id) => arv.some((p) => p.startsWith(`${base()}/content/`) && p.includes(`/audio/${id}_voz.`));
   return csv(await texto(`${base()}/memory/editorial_calendar.csv`))
-    .map((r) => ({ ...r, q: quando(r.planned_datetime, r.market) }))
+    .map((r) => ({ ...r, q: quando(r.planned_datetime, r.market), voz: r.format === "reels" ? comVoz(r.content_id) : null }))
     .sort((a, b) => a.q.data - b.q.data);
 }
 
@@ -164,7 +167,7 @@ async function pausada() {
 
 function linhaPeca(r) {
   return `<li><button class="item" data-peca="${esc(r.content_id)}">` +
-    `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong>${selo(r.status)}</span>` +
+    `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong><span class="selos">${r.voz === null || r.status === "publicado" || r.status === "cancelado" ? "" : r.voz ? '<span class="selo selo-ok">🎙 com voz</span>' : '<span class="selo selo-atencao">sem voz</span>'}${selo(r.status)}</span></span>` +
     `<span class="item-sub">${esc(r.q.texto)}</span>` +
     `<span class="item-sub">${esc(r.format)} · ${esc(r.market)}${r.hypothesis_id ? " · testa " + esc(r.hypothesis_id) : ""}</span></button></li>`;
 }
@@ -230,6 +233,8 @@ async function telaPeca(id) {
     `<p><a href="#calendario" class="voltar">← Calendário</a></p>` +
     `<section class="cartao"><h2>${esc(id)} ${slot ? selo(slot.status) : ""}</h2>` +
     (slot ? `<p class="item-sub">${esc(slot.q.texto)} · ${esc(slot.format)} · ${esc(slot.market)}</p>` : "") +
+    (slot && slot.voz === false && !["publicado", "cancelado"].includes(slot.status) ?
+      '<div class="cartao-interno"><strong>Este Reels ainda não tem voz.</strong> Toque em <em>Copiar texto para voz</em>, gere o áudio e mande para o Claude sincronizar. Sem voz, o agente não publica.</div>' : "") +
     `<div class="midias" id="midias">${achado.midias.length ? '<p class="carregando">Carregando imagens…</p>' : '<p class="vazio">Sem imagens renderizadas.</p>'}</div>` +
     `<div class="acoes">` +
     (achado.midias.length ? `<button class="botao" id="compartilhar">Salvar / compartilhar mídia</button>` : "") +
