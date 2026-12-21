@@ -404,6 +404,9 @@ async function telaPeca(id) {
   if (!achado) { tela.innerHTML = `<div class="cartao"><p>Não achei o arquivo da peça ${esc(id)}.</p></div>`; return; }
   const doc = await texto(achado.md);
   const anuncio = ehAnuncio(id);
+  const podeGerarVoz = slot && slot.format === "reels" && ["aguardando_aprovacao", "aprovado", "agendado"].includes(slot.status);
+  const envioVoz = lerEnvio("voz:" + id);
+  const vozRecente = envioVoz && Date.now() - envioVoz.em < 15 * 60e3;
   const legenda = anuncio ? MD.secao(doc, ["Textos do anúncio"]) : MD.secao(doc, ["Legenda", "Leyenda", "Caption"]);
   const hashtags = anuncio ? "" : (doc.match(/\|\s*10\.\s*Hashtags\s*\|\s*([^|]+)\|/i) || [])[1]?.trim() || "";
   const paraCopiar = [legenda, hashtags].filter(Boolean).join("\n\n");
@@ -436,8 +439,12 @@ async function telaPeca(id) {
     `<section class="cartao"><h2>${esc(id)} ${seloDestino(id)} ${slot ? selo(slot.status) : ""}</h2>` +
     `<p class="destino">${anuncio ? "📣 <strong>Criativo para anúncio.</strong> Você sobe no Gerenciador de Anúncios; o agente não publica." : "<strong>Post do feed</strong> (orgânico, no perfil)."}</p>` +
     (slot ? `<p class="item-sub">${esc(slot.q.texto)} · ${esc(slot.format)} · ${esc(slot.market)}</p>` : "") +
-    (slot && slot.voz === false && !["publicado", "cancelado"].includes(slot.status) ?
-      '<div class="cartao-interno"><strong>Este Reels ainda não tem voz.</strong> Toque em <em>Copiar texto para voz</em>, gere o áudio e mande para o Claude sincronizar. Sem voz, o agente não publica.</div>' : "") +
+    (podeGerarVoz ?
+      `<div class="${slot.voz ? "voz-box" : "cartao-interno"}" id="caixa-voz">` +
+      (slot.voz ? `<p><strong>🎙 Com voz (Roger).</strong> Se quiser outra leitura, gere de novo: o vídeo é refeito e volta para você aprovar o visual.</p>` :
+        `<p><strong>Este Reels ainda não tem voz.</strong> O agente pede a voz ao ElevenLabs (Roger), sincroniza com as telas e refaz o vídeo. Sem voz, o agente não publica.</p>`) +
+      `<p><button class="botao${slot.voz ? " secundario" : ""}" id="gerar-voz">${slot.voz ? "Gerar a voz de novo" : "Gerar voz"}</button></p>` +
+      `<p class="enviado" id="voz-enviada"${vozRecente ? "" : " hidden"}>${vozRecente ? "⏳ Voz pedida às " + new Date(envioVoz.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + ". Leva de 2 a 5 minutos; depois toque em ↻." : ""}</p></div>` : "") +
     `<div class="midias" id="midias">${achado.midias.length ? '<p class="carregando">Carregando imagens…</p>' : '<p class="vazio">Sem imagens renderizadas.</p>'}</div>` +
     `<div class="acoes">` +
     (achado.midias.length ? `<button class="botao" id="compartilhar">Salvar / compartilhar mídia</button>` : "") +
@@ -463,6 +470,18 @@ async function telaPeca(id) {
     gravarCheck(id, cb.dataset.passo, cb.checked);
     if (cb.dataset.passo === "postado") $("#aviso-postado").hidden = !cb.checked;
   }));
+  if (podeGerarVoz) $("#gerar-voz").onclick = async () => {
+    const b = $("#gerar-voz");
+    if (slot.voz && !confirm(`Gerar a voz de ${id} de novo? Usa créditos do ElevenLabs e o vídeo volta para você aprovar.`)) return;
+    b.disabled = true; b.textContent = "Enviando…";
+    try {
+      await disparar("controle.yml", { acao: "gerar_voz", marca: cfg.marca, peca: id });
+      localStorage.setItem(chaveEnvio("voz:" + id), JSON.stringify({ oque: "gerar voz", arquivo: "controle.yml", em: Date.now() }));
+      b.textContent = "Enviado ✓";
+      const av = $("#voz-enviada"); av.hidden = false;
+      av.innerHTML = `✅ Pedido enviado. Em 2 a 5 minutos o vídeo com voz aparece aqui (toque em ↻). <a href="${esc(linkAcoes("controle.yml"))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
+    } catch (e) { b.disabled = false; b.textContent = slot.voz ? "Gerar a voz de novo" : "Gerar voz"; alert(e.message); }
+  };
   if (voz) $("#copiar-voz").onclick = async () => {
     try { await navigator.clipboard.writeText(voz); $("#copiar-voz").textContent = "Copiado ✓"; }
     catch { $("#copiar-voz").textContent = "Não deu: selecione o texto abaixo"; }
