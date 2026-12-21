@@ -151,3 +151,14 @@ textarea { resize: vertical; line-height: 1.4; }
 .traducao h4 { margin: 12px 0 4px; font-size: .95rem; }
 .traducao .md p, .traducao .md ol { margin: 4px 0; }
 h3.original { border-top: 1px solid var(--linha); padding-top: 12px; }
+.selo-anuncio { color: #3346B8; }
+.selo-feed { color: var(--texto-2); }
+.destino { margin: 4px 0 10px; }
+.destinos { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.destinos legend { font-weight: 600; font-size: .9rem; margin-bottom: 6px; }
+.opcao { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--linha); border-radius: 12px; padding: 10px 12px; font-weight: normal; }
+.opcao:has(input:checked) { border-color: var(--marca); background: var(--atencao-fundo); }
+.opcao input { width: 20px; height: 20px; min-height: 0; margin-top: 2px; accent-color: var(--marca); }
+.opcao span { display: grid; gap: 2px; }
+.opcao small { color: var(--texto-2); }
+.item-topo strong { white-space: nowrap; }
