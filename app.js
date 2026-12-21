@@ -145,6 +145,9 @@ const STATUS = {
   revisar_texto: ["Revisar texto", "atencao"], aguardando_aprovacao: ["Aprovar visual", "atencao"], aprovado: ["Aprovado", "ok"],
   agendado: ["Agendado", "ok"], publicado: ["Publicado", "feito"], cancelado: ["Cancelado", "feito"],
 };
+// Destino pelo ID: "AD-MX-01" é criativo de anúncio (o proprietário sobe no Gerenciador); "MX-01" é post do feed.
+const ehAnuncio = (id) => /^AD-/i.test(id || "");
+const seloDestino = (id) => ehAnuncio(id) ? '<span class="selo selo-anuncio">📣 Anúncio</span>' : '<span class="selo selo-feed">Feed</span>';
 const selo = (s) => { const [t, c] = STATUS[s] || [s, "neutro"]; return `<span class="selo selo-${c}">${esc(t)}</span>`; };
 
 function carregando(msg = "Carregando…") { tela.innerHTML = `<p class="carregando">${esc(msg)}</p>`; }
@@ -192,7 +195,7 @@ async function pausada() {
 function linhaPeca(r) {
   const aguardandoConfirmacao = r.status !== "publicado" && lerCheck(r.content_id).postado;
   return `<li><button class="item" data-peca="${esc(r.content_id)}">` +
-    `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong><span class="selos">${r.voz === null || r.status === "publicado" || r.status === "cancelado" ? "" : r.voz ? '<span class="selo selo-ok">🎙 com voz</span>' : '<span class="selo selo-atencao">sem voz</span>'}${aguardandoConfirmacao ? '<span class="selo selo-neutro">postado ✓ (confirmando)</span>' : selo(r.status)}</span></span>` +
+    `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong><span class="selos">${seloDestino(r.content_id)}${r.voz === null || r.status === "publicado" || r.status === "cancelado" ? "" : r.voz ? '<span class="selo selo-ok">🎙 com voz</span>' : '<span class="selo selo-atencao">sem voz</span>'}${aguardandoConfirmacao ? '<span class="selo selo-neutro">postado ✓ (confirmando)</span>' : selo(r.status)}</span></span>` +
     `<span class="item-sub">${esc(r.q.texto)}</span>` +
     `<span class="item-sub">${esc(r.format)} · ${esc(r.market)}${r.hypothesis_id ? " · testa " + esc(r.hypothesis_id) : ""}</span></button></li>`;
 }
@@ -211,7 +214,8 @@ async function telaInicio() {
   const agora = Date.now() - 6 * 3600e3;
   const textos = cal.filter((r) => r.status === "revisar_texto");
   const esperando = cal.filter((r) => r.status === "aguardando_aprovacao");
-  const proximas = cal.filter((r) => ["aprovado", "agendado"].includes(r.status) && r.q.data.getTime() >= agora).slice(0, 5);
+  const proximas = cal.filter((r) => !ehAnuncio(r.content_id) && ["aprovado", "agendado"].includes(r.status) && r.q.data.getTime() >= agora).slice(0, 5);
+  const anunciosProntos = cal.filter((r) => ehAnuncio(r.content_id) && r.status === "aprovado" && !lerCheck(r.content_id).postado);
   const decisoes = log.split("\n").filter((l) => l.startsWith("- ") && l.includes("aguardando_aprovacao"));
   const nomes = { coleta: "Coleta de números", producao: "Produção de peças", pesquisa: "Pesquisa", semanal: "Relatório semanal", mensal: "Relatório mensal" };
   const rotinas = Object.entries(rot).map(([k, v]) =>
@@ -222,11 +226,12 @@ async function telaInicio() {
     (pausa ? '<div class="cartao aviso"><strong>⏸ Agente pausado.</strong> Nada é produzido até você retomar (Ajustes → Controle no GitHub).</div>' : "") +
     `<section class="cartao"><h2>Textos para revisar <span class="contador">${textos.length}</span></h2>` +
     (textos.length ? `<ul class="lista">${textos.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhuma proposta de texto esperando você.</p>') +
-    `<p><a class="botao secundario" href="#pedir">+ Pedir um criativo</a></p></section>` +
+    `<p><a class="botao secundario" href="#pedir">+ Pedir uma peça</a></p></section>` +
     `<section class="cartao"><h2>Visual para aprovar <span class="contador">${esperando.length}</span></h2>` +
     (esperando.length ? `<ul class="lista">${esperando.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nada esperando você.</p>') + "</section>" +
-    `<section class="cartao"><h2>Próximas postagens</h2>` +
-    (proximas.length ? `<ul class="lista">${proximas.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhuma peça aprovada para os próximos dias.</p>') + "</section>" +
+    `<section class="cartao"><h2>Próximas postagens no feed</h2>` +
+    (proximas.length ? `<ul class="lista">${proximas.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhum post aprovado para os próximos dias.</p>') + "</section>" +
+    (anunciosProntos.length ? `<section class="cartao"><h2>Criativos prontos para subir no anúncio <span class="contador">${anunciosProntos.length}</span></h2><ul class="lista">${anunciosProntos.map(linhaPeca).join("")}</ul></section>` : "") +
     `<section class="cartao"><h2>Decisões pendentes <span class="contador">${decisoes.length}</span></h2>` +
     (decisoes.length ? `<ul class="decisoes">${decisoes.map((d) => { const t = d.slice(2); const curto = t.length > 170 ? t.slice(0, 165).replace(/\s+\S*$/, "") + "…" : t; return `<li>${MD.render(curto).replace(/^<p>|<\/p>$/g, "")}</li>`; }).join("")}</ul>` : '<p class="vazio">Nenhuma.</p>') + "</section>" +
     `<section class="cartao"><h2>Últimas rotinas</h2>${rotinas ? `<ul class="rotinas">${rotinas}</ul>` : '<p class="vazio">Nenhuma rotina registrada.</p>'}</section>`;
@@ -236,10 +241,13 @@ async function telaInicio() {
 async function telaCalendario() {
   const cal = await calendario();
   const agora = Date.now() - 6 * 3600e3;
-  const futuras = cal.filter((r) => r.q.data.getTime() >= agora || ["revisar_texto", "aguardando_aprovacao"].includes(r.status));
-  const passadas = cal.filter((r) => !futuras.includes(r)).reverse();
+  const anuncios = cal.filter((r) => ehAnuncio(r.content_id) && r.status !== "cancelado").reverse();
+  const feed = cal.filter((r) => !ehAnuncio(r.content_id));
+  const futuras = feed.filter((r) => r.q.data.getTime() >= agora || ["revisar_texto", "aguardando_aprovacao"].includes(r.status));
+  const passadas = cal.filter((r) => !futuras.includes(r) && !anuncios.includes(r)).reverse();
   tela.innerHTML =
-    `<section class="cartao"><h2>Próximas</h2>${futuras.length ? `<ul class="lista">${futuras.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Calendário vazio.</p>'}</section>` +
+    `<section class="cartao"><h2>Posts do feed</h2>${futuras.length ? `<ul class="lista">${futuras.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhum post programado.</p>'}</section>` +
+    `<section class="cartao"><h2>Criativos para anúncio</h2>${anuncios.length ? `<ul class="lista">${anuncios.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhum ainda. Peça um em Início → “+ Pedir uma peça” → Criativo para anúncio.</p>'}<p class="nota">Você sobe no Gerenciador de Anúncios; o agente nunca publica anúncio.</p></section>` +
     (passadas.length ? `<section class="cartao"><details><summary><h2>Anteriores (${passadas.length})</h2></summary><ul class="lista">${passadas.map(linhaPeca).join("")}</ul></details></section>` : "");
   ligarPecas();
 }
@@ -252,6 +260,16 @@ const gravarCheck = (id, k, v) => { const c = lerCheck(id); c[k] = v; localStora
 
 function passosPostagem(slot, temVoz) {
   const reels = slot && slot.format === "reels";
+  if (slot && ehAnuncio(slot.content_id)) {
+    const p = [
+      ["midia", reels ? "Baixar o vídeo" : "Baixar as imagens"],
+      ["legenda", "Copiar os textos do anúncio (texto principal, título, botão e destino)"],
+      ["nome", `Dar ao anúncio um nome que comece com ${slot.content_id}, para o agente ligar os resultados`],
+    ];
+    if (reels && temVoz) p.push(["ia", "Marcar que o anúncio usa IA, se o Gerenciador pedir (a voz é de IA)"]);
+    p.push(["postado", "Subi no Gerenciador de Anúncios"]);
+    return p;
+  }
   const p = [
     ["midia", reels ? "Baixar o vídeo" : "Baixar as imagens (na ordem 01, 02, 03…)"],
     ["legenda", "Copiar a legenda + hashtags e colar no Instagram"],
@@ -292,6 +310,7 @@ function traducao(doc) {
 const SECOES_EDITAVEIS = [
   ["Roteiro", "Slides", "Telas", "Pantallas", "Screens"],
   ["Texto para voz"],
+  ["Textos do anúncio"],
   ["Legenda", "Leyenda", "Caption"],
 ];
 
@@ -376,13 +395,17 @@ function ligarRevisao(slot, doc) {
   if (fR) fR.onsubmit = (ev) => { ev.preventDefault(); const m = fR.motivo.value.trim(); if (m) enviar("rejeitar", "controle.yml", { acao: "rejeitar", motivo: m }, fR.querySelector("button")); };
 }
 
+// nome do arquivo baixado: diz o destino (ES-03_feed_reel.mp4 · AD-MX-01_anuncio_01.jpg)
+const nomeArquivo = (id, nome) => `${id}_${ehAnuncio(id) ? "anuncio" : "feed"}_${nome}`;
+
 async function telaPeca(id) {
   const [cal, achado] = await Promise.all([calendario(), acharPeca(id)]);
   const slot = cal.find((r) => r.content_id === id);
   if (!achado) { tela.innerHTML = `<div class="cartao"><p>Não achei o arquivo da peça ${esc(id)}.</p></div>`; return; }
   const doc = await texto(achado.md);
-  const legenda = MD.secao(doc, ["Legenda", "Leyenda", "Caption"]);
-  const hashtags = (doc.match(/\|\s*10\.\s*Hashtags\s*\|\s*([^|]+)\|/i) || [])[1]?.trim() || "";
+  const anuncio = ehAnuncio(id);
+  const legenda = anuncio ? MD.secao(doc, ["Textos do anúncio"]) : MD.secao(doc, ["Legenda", "Leyenda", "Caption"]);
+  const hashtags = anuncio ? "" : (doc.match(/\|\s*10\.\s*Hashtags\s*\|\s*([^|]+)\|/i) || [])[1]?.trim() || "";
   const paraCopiar = [legenda, hashtags].filter(Boolean).join("\n\n");
   // texto para o gerador de voz: só o 1º parágrafo da seção (a linha "Duração estimada" fica de fora)
   const vozSecao = MD.secao(doc, ["Texto para voz"]);
@@ -400,24 +423,25 @@ async function telaPeca(id) {
   const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && !["aguardando_aprovacao", "revisar_texto"].includes(slot.status);
   const quandoPub = pub ? new Date(pub.published_at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   const blocoChecklist = !mostrarChecklist ? "" :
-    `<div class="checklist" id="checklist"><h3>Checklist para postar</h3>` +
+    `<div class="checklist" id="checklist"><h3>${anuncio ? "Checklist para subir o anúncio" : "Checklist para postar"}</h3>` +
     (confirmado ?
       `<p class="confirmado">✅ <strong>Publicado</strong>${quandoPub ? ` em ${esc(quandoPub)}` : ""}, confirmado pela coleta.` +
       (pub?.permalink && /^https:\/\/www\.instagram\.com\//.test(pub.permalink) ? ` <a href="${esc(pub.permalink)}" target="_blank" rel="noopener noreferrer">Ver no Instagram</a>` : "") + `</p>` :
       `<ul>${passos.map(([k, t]) => `<li><label><input type="checkbox" data-passo="${k}"${marcados[k] ? " checked" : ""}> ${esc(t)}</label></li>`).join("")}</ul>` +
-      `<p class="nota" id="aviso-postado"${marcados.postado ? "" : " hidden"}>Marcado como postado neste aparelho. A coleta confirma sozinha na manhã seguinte (ela reconhece o post pela legenda).</p>`) +
+      `<p class="nota" id="aviso-postado"${marcados.postado ? "" : " hidden"}>${anuncio ? "Marcado como enviado ao Gerenciador neste aparelho. Os resultados aparecem em Números, junto com os outros anúncios." : "Marcado como postado neste aparelho. A coleta confirma sozinha na manhã seguinte (ela reconhece o post pela legenda)."}</p>`) +
     `</div>`;
 
   tela.innerHTML =
     `<p><a href="#calendario" class="voltar">← Calendário</a></p>` +
-    `<section class="cartao"><h2>${esc(id)} ${slot ? selo(slot.status) : ""}</h2>` +
+    `<section class="cartao"><h2>${esc(id)} ${seloDestino(id)} ${slot ? selo(slot.status) : ""}</h2>` +
+    `<p class="destino">${anuncio ? "📣 <strong>Criativo para anúncio.</strong> Você sobe no Gerenciador de Anúncios; o agente não publica." : "<strong>Post do feed</strong> (orgânico, no perfil)."}</p>` +
     (slot ? `<p class="item-sub">${esc(slot.q.texto)} · ${esc(slot.format)} · ${esc(slot.market)}</p>` : "") +
     (slot && slot.voz === false && !["publicado", "cancelado"].includes(slot.status) ?
       '<div class="cartao-interno"><strong>Este Reels ainda não tem voz.</strong> Toque em <em>Copiar texto para voz</em>, gere o áudio e mande para o Claude sincronizar. Sem voz, o agente não publica.</div>' : "") +
     `<div class="midias" id="midias">${achado.midias.length ? '<p class="carregando">Carregando imagens…</p>' : '<p class="vazio">Sem imagens renderizadas.</p>'}</div>` +
     `<div class="acoes">` +
     (achado.midias.length ? `<button class="botao" id="compartilhar">Salvar / compartilhar mídia</button>` : "") +
-    (paraCopiar ? `<button class="botao secundario" id="copiar">Copiar legenda + hashtags</button>` : "") +
+    (paraCopiar ? `<button class="botao secundario" id="copiar">${anuncio ? "Copiar textos do anúncio" : "Copiar legenda + hashtags"}</button>` : "") +
     (voz ? `<button class="botao secundario" id="copiar-voz">Copiar texto para voz</button>` : "") +
     `</div>` +
     blocoChecklist +
@@ -428,7 +452,7 @@ async function telaPeca(id) {
     (tr ? `<h3 class="original">Original${idioma ? ` em ${esc(idioma)}` : ""} <small>(é o que vai ser publicado)</small></h3>` : "") +
     (slot?.status === "revisar_texto" && telas ? `<h3>${esc(telas.titulo)}</h3><div class="md">${MD.render(telas.corpo)}</div>` : "") +
     (voz ? `<h3>Texto para voz${vozDur ? ` <small>(${esc(vozDur)})</small>` : ""}</h3><pre class="legenda">${esc(voz)}</pre>` : "") +
-    (legenda ? `<h3>Legenda</h3><pre class="legenda">${esc(paraCopiar)}</pre>` : "") +
+    (legenda ? `<h3>${anuncio ? "Textos do anúncio" : "Legenda"}</h3><pre class="legenda">${esc(paraCopiar)}</pre>` : "") +
     `</section>` +
     `<section class="cartao"><details${slot?.status === "revisar_texto" ? " open" : ""}><summary><h2>Peça completa (ideia, briefing e revisão do crítico)</h2></summary><div class="md">${MD.render(doc)}</div></details></section>`;
 
@@ -462,11 +486,11 @@ async function telaPeca(id) {
         const img = document.createElement("img"); img.src = it.url; img.alt = `${id} ${nome}`; img.loading = "lazy"; fig.append(img);
       }
       const cap = document.createElement("figcaption");
-      const a = document.createElement("a"); a.href = it.url; a.download = `${id}_${nome}`; a.textContent = `${nome} ↓`; a.addEventListener("click", () => marcar("midia"));
+      const a = document.createElement("a"); a.href = it.url; a.download = nomeArquivo(id, nome); a.textContent = `${nome} ↓`; a.addEventListener("click", () => marcar("midia"));
       cap.append(a); fig.append(cap); caixa.append(fig);
     }
     $("#compartilhar").onclick = async () => {
-      const arquivos = itens.map((it) => new File([it.blob], `${id}_${it.p.split("/").pop()}`, { type: it.blob.type }));
+      const arquivos = itens.map((it) => new File([it.blob], nomeArquivo(id, it.p.split("/").pop()), { type: it.blob.type }));
       if (navigator.canShare && navigator.canShare({ files: arquivos })) {
         try { await navigator.share({ files: arquivos }); marcar("midia"); } catch (e) { if (e.name !== "AbortError") alert("Não deu para compartilhar: " + e.message); }
       } else {
@@ -482,9 +506,13 @@ async function telaPedir() {
   const envio = lerEnvio("_pedido");
   tela.innerHTML =
     `<p><a href="#inicio" class="voltar">← Início</a></p>` +
-    `<section class="cartao"><h2>Pedir um criativo</h2>` +
+    `<section class="cartao"><h2>Pedir uma peça</h2>` +
     `<form class="form-revisao" id="f-pedir">` +
-    `<label>Formato<select name="formato"><option value="">O agente escolhe</option><option>Reels</option><option>Carrossel</option><option>Post</option><option>Stories</option></select></label>` +
+    `<fieldset class="destinos"><legend>Para onde é?</legend>` +
+    `<label class="opcao"><input type="radio" name="destino" value="feed" checked> <span><strong>Post do feed</strong><small>Orgânico, no perfil. Legenda e hashtags.</small></span></label>` +
+    `<label class="opcao"><input type="radio" name="destino" value="anuncio"> <span><strong>Criativo para anúncio</strong><small>Você sobe no Gerenciador de Anúncios. Textos de anúncio e botão de compra. O ID começa com AD-.</small></span></label>` +
+    `</fieldset>` +
+    `<label>Formato<select name="formato"><option value="">O agente escolhe</option><option>Reels</option><option>Carrossel</option><option>Imagem</option><option>Stories</option></select></label>` +
     (mercados.length ? `<label>Mercado<select name="mercado"><option value="">O agente escolhe</option>${mercados.map((m) => `<option>${esc(m)}</option>`).join("")}</select></label>` : "") +
     `<label>O que você quer?<textarea name="pedido" rows="4" maxlength="1500" placeholder="Ex.: carrossel sobre café da manhã rápido para quem sai cedo"></textarea></label>` +
     `<p class="nota">O agente cria a ideia e o texto (sem imagens) e manda para você revisar em “Textos para revisar”. Nada é publicado. Ele segue os fatos do produto e as regras da marca; se o pedido pedir algo que não pode ser dito, ele explica na revisão.</p>` +
@@ -496,11 +524,12 @@ async function telaPedir() {
     ev.preventDefault();
     const partes = [f.formato.value, f.mercado?.value ? "para " + f.mercado.value : "", f.pedido.value.trim()].filter(Boolean);
     const pedido = partes.join(" · ");
-    if (!pedido) { alert("Escreva o que você quer ou escolha formato/mercado."); return; }
+    if (!pedido && f.destino.value !== "anuncio") { alert("Escreva o que você quer ou escolha formato/mercado."); return; }
     const b = f.querySelector("button");
     b.disabled = true; b.textContent = "Enviando…";
     try {
-      await disparar("agente-claude.yml", { rotina: "producao", marca: cfg.marca, pedido });
+      const destino = f.destino.value;
+      await disparar("agente-claude.yml", { rotina: "producao", marca: cfg.marca, pedido, destino });
       localStorage.setItem(chaveEnvio("_pedido"), JSON.stringify({ oque: pedido, arquivo: "agente-claude.yml", em: Date.now() }));
       b.textContent = "Enviado ✓";
       const av = $("#enviado"); av.hidden = false;
