@@ -317,6 +317,8 @@ const SECOES_EDITAVEIS = [
 function blocoRevisao(slot, doc, controle) {
   const envio = lerEnvio(slot.content_id);
   const recente = envio && Date.now() - envio.em < 30 * 60e3;
+  // evita aprovar duas vezes enquanto o agente trabalha (15 min; depois disso o botão volta)
+  const travado = (oque) => envio && envio.oque === oque && Date.now() - envio.em < 15 * 60e3;
   const aviso = recente ?
     `<p class="enviado" id="enviado">⏳ Você enviou “${esc(envio.oque)}” às ${new Date(envio.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. ` +
     `O agente leva de 2 a 10 minutos; depois toque em ↻. <a href="${esc(linkAcoes(envio.arquivo))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a></p>` :
@@ -324,7 +326,7 @@ function blocoRevisao(slot, doc, controle) {
   if (slot.status === "aguardando_aprovacao") {
     return `<div class="revisao" id="revisao"><h3>Aprovar o visual</h3>` +
       `<p class="nota">O texto já foi aprovado por você e as imagens foram geradas. Confira as imagens acima.</p>` + aviso +
-      `<div class="acoes"><button class="botao" data-acao="aprovar">Aprovar visual</button>` +
+      `<div class="acoes"><button class="botao" data-acao="aprovar"${travado("aprovar visual") ? " disabled" : ""}>${travado("aprovar visual") ? "Aprovação enviada ✓" : "Aprovar visual"}</button>` +
       `<button class="botao secundario" data-acao="abrir-rejeitar">Rejeitar</button></div>` +
       formRejeitar() + `</div>`;
   }
@@ -332,7 +334,7 @@ function blocoRevisao(slot, doc, controle) {
   const secoes = tr ? tr.secoes.map((x) => ({ titulo: `${x.titulo} (PT)`, corpo: x.corpo })) : SECOES_EDITAVEIS.map((n) => secaoCompleta(doc, n)).filter(Boolean);
   return `<div class="revisao" id="revisao"><h3>Sua revisão do texto</h3>` +
     `<p class="nota">Esta é uma proposta: nada foi gerado nem publicado. Leia a ideia, as telas, a legenda e a revisão do crítico abaixo. As imagens só são geradas depois que você aprovar o texto.</p>` + aviso +
-    `<div class="acoes"><button class="botao" data-acao="aprovar-texto">Aprovar texto</button>` +
+    `<div class="acoes"><button class="botao" data-acao="aprovar-texto"${travado("aprovar texto") ? " disabled" : ""}>${travado("aprovar texto") ? "Aprovação enviada ✓" : "Aprovar texto"}</button>` +
     `<button class="botao secundario" data-acao="abrir-sugerir">Sugerir mudanças</button>` +
     `<button class="botao secundario" data-acao="abrir-editar">Editar o texto</button>` +
     `<button class="botao secundario" data-acao="abrir-rejeitar">Rejeitar</button></div>` +
