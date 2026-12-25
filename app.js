@@ -142,7 +142,7 @@ function quando(iso, mercado) {
 
 const STATUS = {
   planejado: ["Planejado", "neutro"], em_producao: ["Em produção", "neutro"],
-  revisar_texto: ["Revisar texto", "atencao"], aguardando_aprovacao: ["Aprovar visual", "atencao"], aprovado: ["Aprovado", "ok"],
+  revisar_texto: ["Revisar texto", "atencao"], aguardando_aprovacao: ["Para aprovar", "atencao"], aprovado: ["Aprovado", "ok"],
   agendado: ["Agendado", "ok"], publicado: ["Publicado", "feito"], cancelado: ["Cancelado", "feito"],
 };
 // Destino pelo ID: "AD-MX-01" é criativo de anúncio (o proprietário sobe no Gerenciador); "MX-01" é post do feed.
@@ -164,6 +164,12 @@ const base = () => `marcas/${cfg.marca}`;
 async function marcas() {
   const arv = await arvore();
   return arv.map((p) => p.match(/^marcas\/([a-z0-9][a-z0-9-]*)\/marca\.json$/)).filter(Boolean).map((m) => m[1]).filter((s) => s !== "_modelo");
+}
+
+// marca.json: nome da página e tipo. Página com "video3d" recebe o vídeo pronto, sem etapa de texto.
+async function info(slug = cfg.marca) {
+  const c = await texto(`marcas/${slug}/marca.json`).then((t) => (t ? JSON.parse(t) : {})).catch(() => ({}));
+  return { ...c, slug, nome: c.nome || slug, video: c.video3d != null };
 }
 
 async function calendario() {
@@ -205,7 +211,8 @@ function ligarPecas() {
 }
 
 async function telaInicio() {
-  const [cal, rot, pausa, log] = await Promise.all([
+  const [mk, cal, rot, pausa, log] = await Promise.all([
+    info(),
     calendario(),
     texto(`${base()}/memory/_rotinas.json`).then((t) => (t ? JSON.parse(t) : {})).catch(() => ({})),
     pausada(),
@@ -217,17 +224,21 @@ async function telaInicio() {
   const proximas = cal.filter((r) => !ehAnuncio(r.content_id) && ["aprovado", "agendado"].includes(r.status) && r.q.data.getTime() >= agora).slice(0, 5);
   const anunciosProntos = cal.filter((r) => ehAnuncio(r.content_id) && r.status === "aprovado" && !lerCheck(r.content_id).postado);
   const decisoes = log.split("\n").filter((l) => l.startsWith("- ") && l.includes("aguardando_aprovacao"));
-  const nomes = { coleta: "Coleta de números", producao: "Produção de peças", pesquisa: "Pesquisa", semanal: "Relatório semanal", mensal: "Relatório mensal" };
+  const fazendo = mk.video ? cal.filter((r) => r.status === "em_producao") : [];
+  const nomes = { video: "Vídeo", coleta: "Coleta de números", producao: "Produção de peças", pesquisa: "Pesquisa", semanal: "Relatório semanal", mensal: "Relatório mensal" };
   const rotinas = Object.entries(rot).map(([k, v]) =>
     `<li><span>${esc(nomes[k] || k)}</span><span class="${v.ok ? "ok" : "alerta"}">${v.ok ? "✓" : "⚠"} ${esc(v.quando.replace("T", " ").replace("Z", " UTC"))}</span>` +
     (v.ok ? "" : `<small>${esc(v.detalhe)}</small>`) + "</li>").join("");
 
   tela.innerHTML =
     (pausa ? '<div class="cartao aviso"><strong>⏸ Agente pausado.</strong> Nada é produzido até você retomar (Ajustes → Controle no GitHub).</div>' : "") +
-    `<section class="cartao"><h2>Textos para revisar <span class="contador">${textos.length}</span></h2>` +
-    (textos.length ? `<ul class="lista">${textos.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhuma proposta de texto esperando você.</p>') +
-    `<p><a class="botao secundario" href="#pedir">+ Pedir uma peça</a></p></section>` +
-    `<section class="cartao"><h2>Visual para aprovar <span class="contador">${esperando.length}</span></h2>` +
+    (mk.video ?
+      `<section class="cartao"><h2>${esc(mk.nome)}</h2><p>O agente cria tudo e entrega o vídeo pronto.</p><p><a class="botao" href="#pedir">+ Criar vídeo</a></p>` +
+      (fazendo.length ? `<h3>Ainda sem vídeo</h3><ul class="lista">${fazendo.map(linhaPeca).join("")}</ul>` : "") + `</section>` :
+      `<section class="cartao"><h2>Textos para revisar <span class="contador">${textos.length}</span></h2>` +
+      (textos.length ? `<ul class="lista">${textos.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhuma proposta de texto esperando você.</p>') +
+      `<p><a class="botao secundario" href="#pedir">+ Pedir uma peça</a></p></section>`) +
+    `<section class="cartao"><h2>${mk.video ? "Vídeos prontos para aprovar" : "Visual para aprovar"} <span class="contador">${esperando.length}</span></h2>` +
     (esperando.length ? `<ul class="lista">${esperando.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nada esperando você.</p>') + "</section>" +
     `<section class="cartao"><h2>Próximas postagens no feed</h2>` +
     (proximas.length ? `<ul class="lista">${proximas.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhum post aprovado para os próximos dias.</p>') + "</section>" +
@@ -314,15 +325,30 @@ const SECOES_EDITAVEIS = [
   ["Legenda", "Leyenda", "Caption"],
 ];
 
-function blocoRevisao(slot, doc, controle) {
+// refazer um vídeo 3D demora bem mais do que as outras ações
+const tempoEspera = (oque) => ["mudanças no vídeo", "gerar o vídeo"].includes(oque) ? "Pode levar até 1 hora; depois toque em ↻." : "O agente leva de 2 a 10 minutos; depois toque em ↻.";
+
+function blocoRevisao(slot, doc, controle, video) {
   const envio = lerEnvio(slot.content_id);
+  const tempo = tempoEspera(video && envio?.oque);
   const recente = envio && Date.now() - envio.em < 30 * 60e3;
   // evita aprovar duas vezes enquanto o agente trabalha (15 min; depois disso o botão volta)
   const travado = (oque) => envio && envio.oque === oque && Date.now() - envio.em < 15 * 60e3;
   const aviso = recente ?
     `<p class="enviado" id="enviado">⏳ Você enviou “${esc(envio.oque)}” às ${new Date(envio.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. ` +
-    `O agente leva de 2 a 10 minutos; depois toque em ↻. <a href="${esc(linkAcoes(envio.arquivo))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a></p>` :
+    `${tempo} <a href="${esc(linkAcoes(envio.arquivo))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a></p>` :
     '<p class="enviado" id="enviado" hidden></p>';
+  if (video) {
+    const pronto = slot.status === "aguardando_aprovacao";
+    return `<div class="revisao" id="revisao"><h3>${pronto ? "O vídeo está pronto" : "O vídeo ainda não ficou pronto"}</h3>` +
+      `<p class="nota">${pronto ? "Assista com som. Se gostou, aprove; se quer mudar algo, diga com suas palavras." : "Se o agente ainda está trabalhando, espere. Se faz mais de uma hora, algo falhou: toque em “Tentar de novo”. O roteiro já está salvo."}</p>` + aviso +
+      `<div class="acoes">` + (pronto ? `<button class="botao" data-acao="aprovar"${travado("aprovar vídeo") ? " disabled" : ""}>${travado("aprovar vídeo") ? "Aprovação enviada ✓" : "Aprovar vídeo"}</button>` : `<button class="botao" data-acao="gerar">Tentar de novo</button>`) +
+      `<button class="botao secundario" data-acao="abrir-sugerir">Pedir mudanças</button>` +
+      (pronto ? `<button class="botao secundario" data-acao="abrir-rejeitar">Rejeitar</button>` : "") + `</div>` +
+      `<form class="form-revisao" id="f-sugerir" hidden><label>O que você quer mudar?<textarea name="texto" rows="4" required maxlength="4000" placeholder="Ex.: a casa podia ter piscina; explicar melhor a conta no fim"></textarea></label>` +
+      `<p class="nota">O agente refaz o vídeo e ele volta para cá. Se a fala mudar, usa créditos de voz do ElevenLabs.</p>` +
+      `<button class="botao" type="submit">Enviar mudanças</button></form>` + (pronto ? formRejeitar() : "") + `</div>`;
+  }
   if (slot.status === "aguardando_aprovacao") {
     return `<div class="revisao" id="revisao"><h3>Aprovar o visual</h3>` +
       `<p class="nota">O texto já foi aprovado por você e as imagens foram geradas. Confira as imagens acima.</p>` + aviso +
@@ -353,11 +379,12 @@ const formRejeitar = () =>
   `<form class="form-revisao" id="f-rejeitar" hidden><label>Por que rejeitar?<textarea name="motivo" rows="3" required maxlength="1000" placeholder="O motivo vira aprendizado para as próximas peças"></textarea></label>` +
   `<button class="botao perigo" type="submit">Rejeitar a peça</button></form>`;
 
-function ligarRevisao(slot, doc) {
+function ligarRevisao(slot, doc, video) {
   const id = slot.content_id, caixa = $("#revisao");
   if (!caixa) return;
   const travar = (sim) => caixa.querySelectorAll("button").forEach((b) => (b.disabled = sim));
   const enviar = async (oque, arquivo, inputs, botao) => {
+    const tempo = tempoEspera(video && oque);
     const rot = botao.textContent;
     travar(true); botao.textContent = "Enviando…";
     try {
@@ -366,7 +393,7 @@ function ligarRevisao(slot, doc) {
       caixa.querySelectorAll("form").forEach((f) => (f.hidden = true));
       const av = $("#enviado");
       av.hidden = false;
-      av.innerHTML = `✅ Enviado: “${esc(oque)}”. O agente leva de 2 a 10 minutos; depois toque em ↻. <a href="${esc(linkAcoes(arquivo))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
+      av.innerHTML = `✅ Enviado: “${esc(oque)}”. ${tempo} <a href="${esc(linkAcoes(arquivo))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
       botao.textContent = "Enviado ✓";
     } catch (e) {
       botao.textContent = rot;
@@ -379,12 +406,16 @@ function ligarRevisao(slot, doc) {
     const a = b.dataset.acao;
     if (a === "aprovar-texto") {
       if (confirm(`Aprovar o texto de ${id}? O agente gera as imagens e a peça volta para você aprovar o visual.`)) enviar("aprovar texto", "controle.yml", { acao: "aprovar_texto" }, b);
+    } else if (a === "gerar") {
+      enviar("gerar o vídeo", "controle.yml", { acao: "gerar_voz" }, b);
+    } else if (a === "aprovar" && video) {
+      if (confirm(`Aprovar o vídeo ${id}? Ele fica pronto para postar.`)) enviar("aprovar vídeo", "controle.yml", { acao: "aprovar" }, b);
     } else if (a === "aprovar") {
       if (confirm(`Aprovar o visual de ${id}? Ela fica pronta para postar.`)) enviar("aprovar visual", "controle.yml", { acao: "aprovar" }, b);
     } else mostrar("f-" + a.replace("abrir-", ""));
   }));
   const fS = $("#f-sugerir"), fE = $("#f-editar"), fR = $("#f-rejeitar");
-  if (fS) fS.onsubmit = (ev) => { ev.preventDefault(); const t = fS.texto.value.trim(); if (t) enviar("sugestões", "agente-claude.yml", { rotina: "revisar", texto: t }, fS.querySelector("button")); };
+  if (fS) fS.onsubmit = (ev) => { ev.preventDefault(); const t = fS.texto.value.trim(); if (t) enviar(video ? "mudanças no vídeo" : "sugestões", "agente-claude.yml", { rotina: "revisar", texto: t }, fS.querySelector("button")); };
   if (fE) fE.onsubmit = (ev) => {
     ev.preventDefault();
     const partes = [...fE.querySelectorAll("textarea")];
@@ -401,12 +432,14 @@ function ligarRevisao(slot, doc) {
 const nomeArquivo = (id, nome) => `${id}_${ehAnuncio(id) ? "anuncio" : "feed"}_${nome}`;
 
 async function telaPeca(id) {
-  const [cal, achado] = await Promise.all([calendario(), acharPeca(id)]);
+  const [mk, cal, achado] = await Promise.all([info(), calendario(), acharPeca(id)]);
   const slot = cal.find((r) => r.content_id === id);
   if (!achado) { tela.innerHTML = `<div class="cartao"><p>Não achei o arquivo da peça ${esc(id)}.</p></div>`; return; }
   const doc = await texto(achado.md);
   const anuncio = ehAnuncio(id);
-  const podeGerarVoz = slot && slot.format === "reels" && ["aguardando_aprovacao", "aprovado", "agendado"].includes(slot.status);
+  const vozNome = esc((mk.voz?.nome || "ElevenLabs").split(" - ")[0]);
+  const emRevisao = slot && ([...(mk.video ? ["em_producao"] : []), "revisar_texto", "aguardando_aprovacao"].includes(slot.status));
+  const podeGerarVoz = !mk.video && slot && slot.format === "reels" && ["aguardando_aprovacao", "aprovado", "agendado"].includes(slot.status);
   const envioVoz = lerEnvio("voz:" + id);
   const vozRecente = envioVoz && Date.now() - envioVoz.em < 15 * 60e3;
   const legenda = anuncio ? MD.secao(doc, ["Textos do anúncio"]) : MD.secao(doc, ["Legenda", "Leyenda", "Caption"]);
@@ -425,7 +458,7 @@ async function telaPeca(id) {
   const confirmado = (slot && slot.status === "publicado") || !!pub;
   const passos = passosPostagem(slot, !!slot?.voz);
   const marcados = lerCheck(id);
-  const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && !["aguardando_aprovacao", "revisar_texto"].includes(slot.status);
+  const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && !emRevisao;
   const quandoPub = pub ? new Date(pub.published_at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   const blocoChecklist = !mostrarChecklist ? "" :
     `<div class="checklist" id="checklist"><h3>${anuncio ? "Checklist para subir o anúncio" : "Checklist para postar"}</h3>` +
@@ -443,29 +476,29 @@ async function telaPeca(id) {
     (slot ? `<p class="item-sub">${esc(slot.q.texto)} · ${esc(slot.format)} · ${esc(slot.market)}</p>` : "") +
     (podeGerarVoz ?
       `<div class="${slot.voz ? "voz-box" : "cartao-interno"}" id="caixa-voz">` +
-      (slot.voz ? `<p><strong>🎙 Com voz (Roger).</strong> Se quiser outra leitura, gere de novo: o vídeo é refeito e volta para você aprovar o visual.</p>` :
-        `<p><strong>Este Reels ainda não tem voz.</strong> O agente pede a voz ao ElevenLabs (Roger), sincroniza com as telas e refaz o vídeo. Sem voz, o agente não publica.</p>`) +
+      (slot.voz ? `<p><strong>🎙 Com voz (${vozNome}).</strong> Se quiser outra leitura, gere de novo: o vídeo é refeito e volta para você aprovar o visual.</p>` :
+        `<p><strong>Este Reels ainda não tem voz.</strong> O agente pede a voz ao ElevenLabs (${vozNome}), sincroniza com as telas e refaz o vídeo. Sem voz, o agente não publica.</p>`) +
       `<p><button class="botao${slot.voz ? " secundario" : ""}" id="gerar-voz">${slot.voz ? "Gerar a voz de novo" : "Gerar voz"}</button></p>` +
       `<p class="enviado" id="voz-enviada"${vozRecente ? "" : " hidden"}>${vozRecente ? "⏳ Voz pedida às " + new Date(envioVoz.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + ". Leva de 2 a 5 minutos; depois toque em ↻." : ""}</p></div>` : "") +
-    `<div class="midias" id="midias">${achado.midias.length ? '<p class="carregando">Carregando imagens…</p>' : '<p class="vazio">Sem imagens renderizadas.</p>'}</div>` +
+    `<div class="midias" id="midias">${achado.midias.length ? `<p class="carregando">${mk.video ? "Carregando o vídeo…" : "Carregando imagens…"}</p>` : `<p class="vazio">${mk.video ? "O vídeo ainda não está pronto." : "Sem imagens renderizadas."}</p>`}</div>` +
     `<div class="acoes">` +
     (achado.midias.length ? `<button class="botao" id="compartilhar">Salvar / compartilhar mídia</button>` : "") +
     (paraCopiar ? `<button class="botao secundario" id="copiar">${anuncio ? "Copiar textos do anúncio" : "Copiar legenda + hashtags"}</button>` : "") +
-    (voz ? `<button class="botao secundario" id="copiar-voz">Copiar texto para voz</button>` : "") +
+    (voz && !mk.video ? `<button class="botao secundario" id="copiar-voz">Copiar texto para voz</button>` : "") +
     `</div>` +
     blocoChecklist +
-    (slot && ["revisar_texto", "aguardando_aprovacao"].includes(slot.status) ? blocoRevisao(slot, doc, controle) : "") +
+    (emRevisao ? blocoRevisao(slot, doc, controle, mk.video) : "") +
     (tr ? `<div class="traducao"><h3>Em português <small>(tradução para você; o que vai ao ar é o original abaixo)</small></h3>` +
       tr.secoes.map((x) => `<h4>${esc(x.titulo)}</h4><div class="md">${MD.render(x.corpo)}</div>`).join("") +
       (tr.notas ? `<p class="nota"><strong>Palavras locais:</strong> ${esc(tr.notas)}</p>` : "") + `</div>` : "") +
     (tr ? `<h3 class="original">Original${idioma ? ` em ${esc(idioma)}` : ""} <small>(é o que vai ser publicado)</small></h3>` : "") +
     (slot?.status === "revisar_texto" && telas ? `<h3>${esc(telas.titulo)}</h3><div class="md">${MD.render(telas.corpo)}</div>` : "") +
-    (voz ? `<h3>Texto para voz${vozDur ? ` <small>(${esc(vozDur)})</small>` : ""}</h3><pre class="legenda">${esc(voz)}</pre>` : "") +
+    (voz ? `<h3>${mk.video ? "O que a voz fala" : "Texto para voz"}${vozDur ? ` <small>(${esc(vozDur)})</small>` : ""}</h3><pre class="legenda">${esc(voz)}</pre>` : "") +
     (legenda ? `<h3>${anuncio ? "Textos do anúncio" : "Legenda"}</h3><pre class="legenda">${esc(paraCopiar)}</pre>` : "") +
     `</section>` +
     `<section class="cartao"><details${slot?.status === "revisar_texto" ? " open" : ""}><summary><h2>Peça completa (ideia, briefing e revisão do crítico)</h2></summary><div class="md">${MD.render(doc)}</div></details></section>`;
 
-  if (slot && ["revisar_texto", "aguardando_aprovacao"].includes(slot.status)) ligarRevisao(slot, doc);
+  if (emRevisao) ligarRevisao(slot, doc, mk.video);
 
   const marcar = (k) => { gravarCheck(id, k, true); const cb = tela.querySelector(`[data-passo="${k}"]`); if (cb) cb.checked = true; };
   tela.querySelectorAll("[data-passo]").forEach((cb) => (cb.onchange = () => {
@@ -484,7 +517,7 @@ async function telaPeca(id) {
       av.innerHTML = `✅ Pedido enviado. Em 2 a 5 minutos o vídeo com voz aparece aqui (toque em ↻). <a href="${esc(linkAcoes("controle.yml"))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
     } catch (e) { b.disabled = false; b.textContent = slot.voz ? "Gerar a voz de novo" : "Gerar voz"; alert(e.message); }
   };
-  if (voz) $("#copiar-voz").onclick = async () => {
+  if (voz && !mk.video) $("#copiar-voz").onclick = async () => {
     try { await navigator.clipboard.writeText(voz); $("#copiar-voz").textContent = "Copiado ✓"; }
     catch { $("#copiar-voz").textContent = "Não deu: selecione o texto abaixo"; }
   };
@@ -496,6 +529,7 @@ async function telaPeca(id) {
   if (!achado.midias.length) return;
   const caixa = $("#midias");
   try {
+    if (mk.video) achado.midias.sort((a, b) => b.endsWith(".mp4") - a.endsWith(".mp4"));   // o vídeo vem antes da capa
     const itens = await Promise.all(achado.midias.map(async (p) => ({ p, ...(await blobURL(p)) })));
     caixa.innerHTML = "";
     for (const it of itens) {
@@ -522,13 +556,19 @@ async function telaPeca(id) {
 }
 
 async function telaPedir() {
-  const mk = await texto(`${base()}/marca.json`).then((t) => (t ? JSON.parse(t) : {})).catch(() => ({}));
+  const mk = await info();
+  const paginas = await Promise.all((await marcas()).map((m) => info(m)));
   const mercados = Object.entries(mk.mercados || {}).filter(([, v]) => v && v.ativo).map(([k]) => k);
   const envio = lerEnvio("_pedido");
   tela.innerHTML =
     `<p><a href="#inicio" class="voltar">← Início</a></p>` +
-    `<section class="cartao"><h2>Pedir uma peça</h2>` +
+    `<section class="cartao"><h2>${mk.video ? "Criar vídeo" : "Pedir uma peça"}</h2>` +
     `<form class="form-revisao" id="f-pedir">` +
+    (paginas.length > 1 ? `<label>Para qual página?<select id="pagina">${paginas.map((p) => `<option value="${esc(p.slug)}"${p.slug === cfg.marca ? " selected" : ""}>${esc(p.nome)}</option>`).join("")}</select></label>` : "") +
+    (mk.video ?
+    `<label>Sobre o que é o vídeo?<textarea name="pedido" rows="4" maxlength="1500" placeholder="Ex.: quanto ganha o dono de uma lotérica numa cidade de 100 mil habitantes. Em branco, o agente escolhe o tema."></textarea></label>` +
+    `<p class="nota">O agente pesquisa, escreve, faz a voz, a animação e a música, e entrega o vídeo pronto com a legenda. Cada vídeo usa perto de 1.000 créditos de voz do ElevenLabs. Nada é publicado sozinho.</p>` +
+    `<button class="botao" type="submit">Criar vídeo</button></form>` :
     `<fieldset class="destinos"><legend>Para onde é?</legend>` +
     `<label class="opcao"><input type="radio" name="destino" value="feed" checked> <span><strong>Post do feed</strong><small>Orgânico, no perfil. Legenda e hashtags.</small></span></label>` +
     `<label class="opcao"><input type="radio" name="destino" value="anuncio"> <span><strong>Criativo para anúncio</strong><small>Você sobe no Gerenciador de Anúncios. Textos de anúncio e botão de compra. O ID começa com AD-.</small></span></label>` +
@@ -537,25 +577,27 @@ async function telaPedir() {
     (mercados.length ? `<label>Mercado<select name="mercado"><option value="">O agente escolhe</option>${mercados.map((m) => `<option>${esc(m)}</option>`).join("")}</select></label>` : "") +
     `<label>O que você quer?<textarea name="pedido" rows="4" maxlength="1500" placeholder="Ex.: carrossel sobre café da manhã rápido para quem sai cedo"></textarea></label>` +
     `<p class="nota">O agente cria a ideia e o texto (sem imagens) e manda para você revisar em “Textos para revisar”. Nada é publicado. Ele segue os fatos do produto e as regras da marca; se o pedido pedir algo que não pode ser dito, ele explica na revisão.</p>` +
-    `<button class="botao" type="submit">Enviar pedido</button></form>` +
-    `<p class="enviado" id="enviado"${envio && Date.now() - envio.em < 60 * 60e3 ? "" : " hidden"}>${envio ? `⏳ Último pedido enviado às ${new Date(envio.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. A proposta leva de 5 a 15 minutos para aparecer.` : ""}</p>` +
+    `<button class="botao" type="submit">Enviar pedido</button></form>`) +
+    `<p class="enviado" id="enviado"${envio && Date.now() - envio.em < 60 * 60e3 ? "" : " hidden"}>${envio ? `⏳ Último pedido enviado às ${new Date(envio.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. ${mk.video ? "O vídeo leva de 30 minutos a 1 hora para aparecer no Início." : "A proposta leva de 5 a 15 minutos para aparecer."}` : ""}</p>` +
     `</section>`;
   const f = $("#f-pedir");
+  const pagina = $("#pagina");
+  if (pagina) pagina.onchange = () => { trocarMarca(pagina.value); telaPedir().catch(erro); };
   f.onsubmit = async (ev) => {
     ev.preventDefault();
-    const partes = [f.formato.value, f.mercado?.value ? "para " + f.mercado.value : "", f.pedido.value.trim()].filter(Boolean);
+    const partes = [f.formato?.value, f.mercado?.value ? "para " + f.mercado.value : "", f.pedido.value.trim()].filter(Boolean);
     const pedido = partes.join(" · ");
-    if (!pedido && f.destino.value !== "anuncio") { alert("Escreva o que você quer ou escolha formato/mercado."); return; }
-    const b = f.querySelector("button");
+    if (!pedido && !mk.video && f.destino.value !== "anuncio") { alert("Escreva o que você quer ou escolha formato/mercado."); return; }
+    const b = f.querySelector("button"), rotulo = b.textContent;
     b.disabled = true; b.textContent = "Enviando…";
     try {
-      const destino = f.destino.value;
+      const destino = mk.video ? "feed" : f.destino.value;
       await disparar("agente-claude.yml", { rotina: "producao", marca: cfg.marca, pedido, destino });
       localStorage.setItem(chaveEnvio("_pedido"), JSON.stringify({ oque: pedido, arquivo: "agente-claude.yml", em: Date.now() }));
       b.textContent = "Enviado ✓";
       const av = $("#enviado"); av.hidden = false;
-      av.innerHTML = `✅ Pedido enviado. Em 5 a 15 minutos a proposta aparece em “Textos para revisar” no Início (toque em ↻). <a href="${esc(linkAcoes("agente-claude.yml"))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
-    } catch (e) { b.disabled = false; b.textContent = "Enviar pedido"; alert(e.message); }
+      av.innerHTML = `✅ Pedido enviado. ${mk.video ? "O vídeo aparece no Início em 30 minutos a 1 hora" : "Em 5 a 15 minutos a proposta aparece em “Textos para revisar” no Início"} (toque em ↻). <a href="${esc(linkAcoes("agente-claude.yml"))}" target="_blank" rel="noopener noreferrer">Acompanhar no GitHub</a>`;
+    } catch (e) { b.disabled = false; b.textContent = rotulo; alert(e.message); }
   };
 }
 
@@ -697,14 +739,16 @@ async function iniciar() {
   try {
     const ms = await marcas();
     if (!ms.includes(cfg.marca) && ms.length) localStorage.setItem(CHAVES.marca, ms[0]);
-    sel.innerHTML = ms.map((m) => `<option value="${esc(m)}"${m === cfg.marca ? " selected" : ""}>${esc(m)}</option>`).join("");
+    const ps = await Promise.all(ms.map((m) => info(m)));
+    sel.innerHTML = ps.map((p) => `<option value="${esc(p.slug)}"${p.slug === cfg.marca ? " selected" : ""}>${esc(p.nome)}</option>`).join("");
     sel.hidden = ms.length < 2;
     $("#titulo").textContent = ms.length < 2 ? cfg.marca : "Agente";
   } catch (e) { erro(e); return; }
   rotear();
 }
 
-$("#marca").onchange = (ev) => { localStorage.setItem(CHAVES.marca, ev.target.value); limparCache(); location.hash = "#inicio"; rotear(); };
+function trocarMarca(m) { localStorage.setItem(CHAVES.marca, m); $("#marca").value = m; }
+$("#marca").onchange = (ev) => { trocarMarca(ev.target.value); limparCache(); location.hash = "#inicio"; rotear(); };
 $("#atualizar").onclick = () => { limparCache(); rotear(); };
 document.querySelectorAll("#abas button").forEach((b) => (b.onclick = () => { location.hash = "#" + b.dataset.aba; }));
 window.addEventListener("hashchange", rotear);

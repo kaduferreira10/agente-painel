@@ -21,3 +21,6 @@ A chave só lê. Aprovar, rejeitar, pausar e retomar continuam no GitHub (Action
 - Sem bibliotecas de terceiros; política de segurança de conteúdo (CSP) só permite falar com `api.github.com`.
 - O service worker guarda só os arquivos do app, nunca os dados.
 - "Apagar a chave deste aparelho" em Ajustes remove a chave do celular. Para invalidar de vez, revogue o token no GitHub.
+
+## Mais de uma página
+Com duas ou mais marcas no repositório do agente, aparece um seletor no topo e em “Para qual página?” no pedido. Páginas com `"video3d"` no `marca.json` mostram **Criar vídeo** e recebem o vídeo pronto, sem a etapa de revisar texto.
