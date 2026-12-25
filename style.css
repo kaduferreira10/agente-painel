@@ -163,3 +163,19 @@ h3.original { border-top: 1px solid var(--linha); padding-top: 12px; }
 .opcao small { color: var(--texto-2); }
 .item-topo strong { white-space: nowrap; }
 .voz-box { border: 1px solid var(--linha); border-radius: 10px; padding: 4px 12px; margin: 12px 0; }
+
+/* ideias de vídeo */
+.ideia { border: 1px solid var(--linha); border-radius: 12px; padding: 12px; }
+.ideia .gancho { margin: 6px 0; font-style: italic; }
+.ideia .nota, .ideia details { margin: 6px 0; }
+.ideia .item-sub { display: block; }
+.escolha { display: flex; gap: 8px; margin: 10px 0 6px; }
+.escolha label { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 1px solid var(--linha); border-radius: 10px; font-weight: 600; }
+.escolha label:has(input:checked) { border-color: var(--texto); background: var(--fundo); }
+.escolha input { width: auto; min-height: 0; }
+.barra-escolhas { position: sticky; bottom: 84px; }
+.barra-escolhas .botao { width: 100%; }
+.barra-escolhas .enviado { background: var(--superficie); }
+.planejado { box-sizing: border-box; width: 100%; }
+.planejado .item-topo { align-items: flex-start; }
+.planejado strong { white-space: normal; min-width: 0; }
