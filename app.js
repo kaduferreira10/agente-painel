@@ -199,6 +199,8 @@ async function pausada() {
 // ---------- telas ----------
 
 function linhaPeca(r) {
+  // vídeo ainda só no cronograma: mostra o tema (primeira parte das notas), sem tela própria
+  if (r.status === "planejado" && !r.content_id) return `<li><div class="item"><span class="item-topo"><strong>${esc((r.notes || r.slot_id).split(" | ")[0])}</strong>${selo(r.status)}</span><span class="item-sub">${esc(r.q.texto)}</span></div></li>`;
   const aguardandoConfirmacao = r.status !== "publicado" && lerCheck(r.content_id).postado;
   return `<li><button class="item" data-peca="${esc(r.content_id)}">` +
     `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong><span class="selos">${seloDestino(r.content_id)}${r.voz === null || r.status === "publicado" || r.status === "cancelado" ? "" : r.voz ? '<span class="selo selo-ok">🎙 com voz</span>' : '<span class="selo selo-atencao">sem voz</span>'}${aguardandoConfirmacao ? '<span class="selo selo-neutro">postado ✓ (confirmando)</span>' : selo(r.status)}</span></span>` +
@@ -225,6 +227,7 @@ async function telaInicio() {
   const anunciosProntos = cal.filter((r) => ehAnuncio(r.content_id) && r.status === "aprovado" && !lerCheck(r.content_id).postado);
   const decisoes = log.split("\n").filter((l) => l.startsWith("- ") && l.includes("aguardando_aprovacao"));
   const fazendo = mk.video ? cal.filter((r) => r.status === "em_producao") : [];
+  const planejados = mk.cronograma ? cal.filter((r) => r.status === "planejado").slice(0, 4) : [];
   const nomes = { video: "Vídeo", coleta: "Coleta de números", producao: "Produção de peças", pesquisa: "Pesquisa", semanal: "Relatório semanal", mensal: "Relatório mensal" };
   const rotinas = Object.entries(rot).map(([k, v]) =>
     `<li><span>${esc(nomes[k] || k)}</span><span class="${v.ok ? "ok" : "alerta"}">${v.ok ? "✓" : "⚠"} ${esc(v.quando.replace("T", " ").replace("Z", " UTC"))}</span>` +
@@ -242,6 +245,7 @@ async function telaInicio() {
     (esperando.length ? `<ul class="lista">${esperando.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nada esperando você.</p>') + "</section>" +
     `<section class="cartao"><h2>Próximas postagens no feed</h2>` +
     (proximas.length ? `<ul class="lista">${proximas.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhum post aprovado para os próximos dias.</p>') + "</section>" +
+    (planejados.length ? `<section class="cartao"><h2>Próximos vídeos do cronograma</h2><ul class="lista">${planejados.map(linhaPeca).join("")}</ul><p class="nota">O agente faz cada um até 2 dias antes. Com 2 vídeos esperando sua aprovação, ele para e espera você.</p></section>` : "") +
     (anunciosProntos.length ? `<section class="cartao"><h2>Criativos prontos para subir no anúncio <span class="contador">${anunciosProntos.length}</span></h2><ul class="lista">${anunciosProntos.map(linhaPeca).join("")}</ul></section>` : "") +
     `<section class="cartao"><h2>Decisões pendentes <span class="contador">${decisoes.length}</span></h2>` +
     (decisoes.length ? `<ul class="decisoes">${decisoes.map((d) => { const t = d.slice(2); const curto = t.length > 170 ? t.slice(0, 165).replace(/\s+\S*$/, "") + "…" : t; return `<li>${MD.render(curto).replace(/^<p>|<\/p>$/g, "")}</li>`; }).join("")}</ul>` : '<p class="vazio">Nenhuma.</p>') + "</section>" +
@@ -716,7 +720,9 @@ function telaAjustes(msg = "") {
 const ROTAS = { inicio: telaInicio, calendario: telaCalendario, numeros: telaNumeros, relatorios: telaRelatorios, pedir: telaPedir };
 
 async function rotear() {
-  const [aba, arg] = location.hash.replace(/^#/, "").split("/");
+  const [aba, arg, pagina] = location.hash.replace(/^#/, "").split("/");
+  // link dos avisos: #peca/BR-02/curiosidades abre já na página certa
+  if (aba === "peca" && /^[a-z0-9][a-z0-9-]*$/.test(pagina || "") && pagina !== cfg.marca && cfg.token && (await marcas().catch(() => [])).includes(pagina)) trocarMarca(pagina);
   const atual = aba === "peca" ? "calendario" : aba === "relatorio" ? "relatorios" : aba === "pedir" ? "inicio" : (aba || "inicio");
   document.querySelectorAll("#abas button").forEach((b) => {
     if (b.dataset.aba === atual) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
