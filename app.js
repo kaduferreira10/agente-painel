@@ -200,7 +200,7 @@ async function pausada() {
 
 function linhaPeca(r) {
   // vídeo ainda só no cronograma: mostra o tema (primeira parte das notas), sem tela própria
-  if (r.status === "planejado" && !r.content_id) return `<li><div class="item"><span class="item-topo"><strong>${esc((r.notes || r.slot_id).split(" | ")[0])}</strong>${selo(r.status)}</span><span class="item-sub">${esc(r.q.texto)}</span></div></li>`;
+  if (r.status === "planejado" && !r.content_id) return `<li><div class="item planejado"><span class="item-topo"><strong>${esc((r.notes || r.slot_id).split(" | ")[0].replace(/^I\d+ · /, ""))}</strong>${selo(r.status)}</span><span class="item-sub">${esc(r.q.texto)}</span></div></li>`;
   const aguardandoConfirmacao = r.status !== "publicado" && lerCheck(r.content_id).postado;
   return `<li><button class="item" data-peca="${esc(r.content_id)}">` +
     `<span class="item-topo"><strong>${esc(r.content_id || r.slot_id)}</strong><span class="selos">${seloDestino(r.content_id)}${r.voz === null || r.status === "publicado" || r.status === "cancelado" ? "" : r.voz ? '<span class="selo selo-ok">🎙 com voz</span>' : '<span class="selo selo-atencao">sem voz</span>'}${aguardandoConfirmacao ? '<span class="selo selo-neutro">postado ✓ (confirmando)</span>' : selo(r.status)}</span></span>` +
@@ -213,8 +213,9 @@ function ligarPecas() {
 }
 
 async function telaInicio() {
-  const [mk, cal, rot, pausa, log] = await Promise.all([
+  const [mk, ideias, cal, rot, pausa, log] = await Promise.all([
     info(),
+    texto(`${base()}/memory/content_ideas.csv`).then(csv),
     calendario(),
     texto(`${base()}/memory/_rotinas.json`).then((t) => (t ? JSON.parse(t) : {})).catch(() => ({})),
     pausada(),
@@ -236,7 +237,8 @@ async function telaInicio() {
   tela.innerHTML =
     (pausa ? '<div class="cartao aviso"><strong>⏸ Agente pausado.</strong> Nada é produzido até você retomar (Ajustes → Controle no GitHub).</div>' : "") +
     (mk.video ?
-      `<section class="cartao"><h2>${esc(mk.nome)}</h2><p>O agente cria tudo e entrega o vídeo pronto.</p><p><a class="botao" href="#pedir">+ Criar vídeo</a></p>` +
+      `<section class="cartao"><h2>${esc(mk.nome)}</h2><p>Você escolhe a ideia; o agente cria tudo e entrega o vídeo pronto.</p>` +
+      `<p><a class="botao" href="#ideias">💡 Ideias <span class="contador">${ideias.filter((i) => i.status === "nova").length}</span></a> <a class="botao secundario" href="#pedir">+ Criar vídeo agora</a></p>` +
       (fazendo.length ? `<h3>Ainda sem vídeo</h3><ul class="lista">${fazendo.map(linhaPeca).join("")}</ul>` : "") + `</section>` :
       `<section class="cartao"><h2>Textos para revisar <span class="contador">${textos.length}</span></h2>` +
       (textos.length ? `<ul class="lista">${textos.map(linhaPeca).join("")}</ul>` : '<p class="vazio">Nenhuma proposta de texto esperando você.</p>') +
@@ -559,6 +561,58 @@ async function telaPeca(id) {
   } catch (e) { caixa.innerHTML = `<p class="alerta">${esc(e.message)}</p>`; }
 }
 
+// ---------- ideias de vídeo: o agente propõe, você escolhe; você manda uma ideia, ele opina ----------
+
+async function telaIdeias() {
+  const lista = csv(await texto(`${base()}/memory/content_ideas.csv`)).reverse();
+  const conversa = Object.fromEntries(await Promise.all(lista.map(async (i) => [i.idea_id, await texto(`${base()}/memory/ideias/${i.idea_id}.md`)])));
+  const novas = lista.filter((i) => i.status === "nova");
+  const minhas = novas.filter((i) => conversa[i.idea_id]), propostas = novas.filter((i) => !conversa[i.idea_id]);
+  const aprovadas = lista.filter((i) => ["aprovada", "selecionada"].includes(i.status));
+  const hora = (e) => new Date(e.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const aviso = (k, t) => { const e = lerEnvio(k), on = e && Date.now() - e.em < 20 * 60e3; return `<p class="enviado" data-aviso="${k}"${on ? "" : " hidden"}>${on ? `⏳ Enviado às ${hora(e)}. ${t}` : ""}</p>`; };
+  const fila = " Se o agente estiver fazendo um vídeo, ele termina primeiro.";
+  const T = { _opiniao: "A opinião chega em 5 a 10 minutos (toque em ↻)." + fila, _escolhas: "O calendário muda em uns 2 minutos (toque em ↻)." + fila, _mais: "As ideias novas chegam em 5 a 15 minutos (toque em ↻)." + fila };
+  const cartao = (i) => `<li class="ideia"><strong>${esc(i.angle)}</strong>` +
+    (i.hook_draft ? `<p class="gancho">“${esc(i.hook_draft)}”</p>` : "") + (i.notes ? `<p class="nota">${esc(i.notes)}</p>` : "") +
+    (conversa[i.idea_id] ? `<details open><summary>Conversa com o agente</summary><div class="md">${MD.render(conversa[i.idea_id])}</div></details>` : "") +
+    `<div class="escolha"><label><input type="radio" name="${esc(i.idea_id)}" value="+"> 👍 Quero</label><label><input type="radio" name="${esc(i.idea_id)}" value="-"> 👎 Não quero</label></div>` +
+    `<details class="responder"><summary>${conversa[i.idea_id] ? "Responder" : "Comentar esta ideia"}</summary><form class="form-revisao" data-ideia="${esc(i.idea_id)}"><label>Sua mensagem<textarea name="texto" rows="3" required maxlength="1500"></textarea></label><button class="botao secundario" type="submit">Enviar</button></form></details></li>`;
+  tela.innerHTML =
+    `<p><a href="#inicio" class="voltar">← Início</a></p>` +
+    `<section class="cartao"><h2>Tenho uma ideia</h2><form class="form-revisao" data-ideia=""><label>Conte do seu jeito<textarea name="texto" rows="4" required maxlength="1500" placeholder="Ex.: e se a gente mostrasse…? O que você acha?"></textarea></label>` +
+    `<p class="nota">O agente pesquisa se a ideia já está batida, diz se vale a pena e como faria. Nada vira vídeo sem você aprovar.</p><button class="botao" type="submit">Pedir opinião</button></form>${aviso("_opiniao", T._opiniao)}</section>` +
+    (minhas.length ? `<section class="cartao"><h2>Em conversa <span class="contador">${minhas.length}</span></h2><ul class="lista">${minhas.map(cartao).join("")}</ul></section>` : "") +
+    `<section class="cartao"><h2>Ideias do agente <span class="contador">${propostas.length}</span></h2>` +
+    (propostas.length ? `<ul class="lista">${propostas.map(cartao).join("")}</ul>` : '<p class="vazio">Nenhuma ideia esperando você.</p>') +
+    `<p><button class="botao secundario" id="mais">Pedir mais ideias</button></p>${aviso("_mais", T._mais)}</section>` +
+    (aprovadas.length ? `<section class="cartao"><h2>Aprovadas <span class="contador">${aprovadas.length}</span></h2><ul class="lista">${aprovadas.map((i) => `<li class="ideia"><strong>${esc(i.angle)}</strong><span class="item-sub">${i.status === "selecionada" ? "Já está no calendário" : "Na fila"}</span></li>`).join("")}</ul></section>` : "") +
+    (novas.length ? `<div class="barra-escolhas"><button class="botao" id="enviar-escolhas" hidden></button>${aviso("_escolhas", T._escolhas)}</div>` : "");
+
+  const mandar = async (k, botao, arquivo, inputs) => {
+    const rot = botao.textContent;
+    botao.disabled = true; botao.textContent = "Enviando…";
+    try {
+      await disparar(arquivo, { marca: cfg.marca, ...inputs });
+      localStorage.setItem(chaveEnvio(k), JSON.stringify({ oque: k, arquivo, em: Date.now() }));
+      botao.textContent = "Enviado ✓";
+      const av = tela.querySelector(`[data-aviso="${k}"]`); av.hidden = false; av.textContent = `✅ Enviado. ${T[k]}`;
+      return true;
+    } catch (e) { botao.disabled = false; botao.textContent = rot; alert(e.message); return false; }
+  };
+  tela.querySelectorAll("form[data-ideia]").forEach((f) => (f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const t = f.texto.value.trim(), peca = f.dataset.ideia;
+    if (t && await mandar("_opiniao", f.querySelector("button"), "agente-claude.yml", { rotina: "opiniao", texto: t, ...(peca ? { peca } : {}) })) f.texto.value = "";
+  }));
+  $("#mais").onclick = () => mandar("_mais", $("#mais"), "agente-claude.yml", { rotina: "ideias" });
+  const be = $("#enviar-escolhas");
+  if (!be) return;
+  const marcadas = () => [...tela.querySelectorAll(".escolha input:checked")].map((x) => x.value + x.name);
+  tela.querySelectorAll(".escolha input").forEach((x) => (x.onchange = () => { const n = marcadas().length; be.disabled = false; be.hidden = !n; be.textContent = `Enviar ${n} escolha${n > 1 ? "s" : ""}`; }));
+  be.onclick = () => mandar("_escolhas", be, "controle.yml", { acao: "ideias", peca: marcadas().join(",") });
+}
+
 async function telaPedir() {
   const mk = await info();
   const paginas = await Promise.all((await marcas()).map((m) => info(m)));
@@ -570,7 +624,7 @@ async function telaPedir() {
     `<form class="form-revisao" id="f-pedir">` +
     (paginas.length > 1 ? `<label>Para qual página?<select id="pagina">${paginas.map((p) => `<option value="${esc(p.slug)}"${p.slug === cfg.marca ? " selected" : ""}>${esc(p.nome)}</option>`).join("")}</select></label>` : "") +
     (mk.video ?
-    `<label>Sobre o que é o vídeo?<textarea name="pedido" rows="4" maxlength="1500" placeholder="Ex.: quanto ganha o dono de uma lotérica numa cidade de 100 mil habitantes. Em branco, o agente escolhe o tema."></textarea></label>` +
+    `<label>Sobre o que é o vídeo?<textarea name="pedido" rows="4" maxlength="1500" placeholder="Escreva o tema do vídeo. Em branco, o agente usa uma ideia que você já aprovou."></textarea></label>` +
     `<p class="nota">O agente pesquisa, escreve, faz a voz, a animação e a música, e entrega o vídeo pronto com a legenda. Cada vídeo usa perto de 1.000 créditos de voz do ElevenLabs. Nada é publicado sozinho.</p>` +
     `<button class="botao" type="submit">Criar vídeo</button></form>` :
     `<fieldset class="destinos"><legend>Para onde é?</legend>` +
@@ -717,13 +771,13 @@ function telaAjustes(msg = "") {
 
 // ---------- navegação ----------
 
-const ROTAS = { inicio: telaInicio, calendario: telaCalendario, numeros: telaNumeros, relatorios: telaRelatorios, pedir: telaPedir };
+const ROTAS = { inicio: telaInicio, calendario: telaCalendario, numeros: telaNumeros, relatorios: telaRelatorios, pedir: telaPedir, ideias: telaIdeias };
 
 async function rotear() {
   const [aba, arg, pagina] = location.hash.replace(/^#/, "").split("/");
   // link dos avisos: #peca/BR-02/curiosidades abre já na página certa
-  if (aba === "peca" && /^[a-z0-9][a-z0-9-]*$/.test(pagina || "") && pagina !== cfg.marca && cfg.token && (await marcas().catch(() => [])).includes(pagina)) trocarMarca(pagina);
-  const atual = aba === "peca" ? "calendario" : aba === "relatorio" ? "relatorios" : aba === "pedir" ? "inicio" : (aba || "inicio");
+  if (["peca", "ideias"].includes(aba) && /^[a-z0-9][a-z0-9-]*$/.test(pagina || "") && pagina !== cfg.marca && cfg.token && (await marcas().catch(() => [])).includes(pagina)) trocarMarca(pagina);
+  const atual = aba === "peca" ? "calendario" : aba === "relatorio" ? "relatorios" : ["pedir", "ideias"].includes(aba) ? "inicio" : (aba || "inicio");
   document.querySelectorAll("#abas button").forEach((b) => {
     if (b.dataset.aba === atual) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
