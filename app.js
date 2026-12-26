@@ -229,7 +229,7 @@ async function telaInicio() {
   const decisoes = log.split("\n").filter((l) => l.startsWith("- ") && l.includes("aguardando_aprovacao"));
   const fazendo = mk.video ? cal.filter((r) => r.status === "em_producao") : [];
   const planejados = mk.cronograma ? cal.filter((r) => r.status === "planejado").slice(0, 4) : [];
-  const nomes = { video: "Vídeo", coleta: "Coleta de números", producao: "Produção de peças", pesquisa: "Pesquisa", semanal: "Relatório semanal", mensal: "Relatório mensal" };
+  const nomes = { video: "Vídeo", postagem: "Postagem no TikTok", coleta: "Coleta de números", producao: "Produção de peças", pesquisa: "Pesquisa", semanal: "Relatório semanal", mensal: "Relatório mensal" };
   const rotinas = Object.entries(rot).map(([k, v]) =>
     `<li><span>${esc(nomes[k] || k)}</span><span class="${v.ok ? "ok" : "alerta"}">${v.ok ? "✓" : "⚠"} ${esc(v.quando.replace("T", " ").replace("Z", " UTC"))}</span>` +
     (v.ok ? "" : `<small>${esc(v.detalhe)}</small>`) + "</li>").join("");
@@ -275,7 +275,7 @@ const chaveCheck = (id) => `agente.check.${cfg.marca}.${id}`;
 const lerCheck = (id) => { try { return JSON.parse(localStorage.getItem(chaveCheck(id)) || "{}"); } catch { return {}; } };
 const gravarCheck = (id, k, v) => { const c = lerCheck(id); c[k] = v; localStorage.setItem(chaveCheck(id), JSON.stringify(c)); };
 
-function passosPostagem(slot, temVoz) {
+function passosPostagem(slot, temVoz, rede = "Instagram") {
   const reels = slot && slot.format === "reels";
   if (slot && ehAnuncio(slot.content_id)) {
     const p = [
@@ -289,11 +289,11 @@ function passosPostagem(slot, temVoz) {
   }
   const p = [
     ["midia", reels ? "Baixar o vídeo" : "Baixar as imagens (na ordem 01, 02, 03…)"],
-    ["legenda", "Copiar a legenda + hashtags e colar no Instagram"],
+    ["legenda", `Copiar a legenda + hashtags e colar no ${rede}`],
   ];
-  if (reels && temVoz) p.push(["ia", "Ativar a etiqueta de IA (Configurações avançadas), porque a voz é de IA"]);
+  if (reels && temVoz) p.push(["ia", rede === "TikTok" ? "Ativar “Conteúdo gerado por IA” (em Mais opções)" : "Ativar a etiqueta de IA (Configurações avançadas), porque a voz é de IA"]);
   if (slot) p.push(["horario", `Postar perto do horário: ${slot.q.texto}`]);
-  p.push(["postado", "Publiquei no Instagram"]);
+  p.push(["postado", `Publiquei no ${rede}`]);
   return p;
 }
 
@@ -385,7 +385,7 @@ const formRejeitar = () =>
   `<form class="form-revisao" id="f-rejeitar" hidden><label>Por que rejeitar?<textarea name="motivo" rows="3" required maxlength="1000" placeholder="O motivo vira aprendizado para as próximas peças"></textarea></label>` +
   `<button class="botao perigo" type="submit">Rejeitar a peça</button></form>`;
 
-function ligarRevisao(slot, doc, video) {
+function ligarRevisao(slot, doc, video, auto = false) {
   const id = slot.content_id, caixa = $("#revisao");
   if (!caixa) return;
   const travar = (sim) => caixa.querySelectorAll("button").forEach((b) => (b.disabled = sim));
@@ -415,7 +415,7 @@ function ligarRevisao(slot, doc, video) {
     } else if (a === "gerar") {
       enviar("gerar o vídeo", "controle.yml", { acao: "gerar_voz" }, b);
     } else if (a === "aprovar" && video) {
-      if (confirm(`Aprovar o vídeo ${id}? Ele fica pronto para postar.`)) enviar("aprovar vídeo", "controle.yml", { acao: "aprovar" }, b);
+      if (confirm(`Aprovar o vídeo ${id}? ${auto ? "Com o Buffer ligado, o agente posta sozinho no TikTok, na hora do calendário." : "Ele fica pronto para postar."}`)) enviar("aprovar vídeo", "controle.yml", { acao: "aprovar" }, b);
     } else if (a === "aprovar") {
       if (confirm(`Aprovar o visual de ${id}? Ela fica pronta para postar.`)) enviar("aprovar visual", "controle.yml", { acao: "aprovar" }, b);
     } else mostrar("f-" + a.replace("abrir-", ""));
@@ -462,17 +462,23 @@ async function telaPeca(id) {
   const publicados = csv(await texto(`${base()}/memory/published_posts.csv`)).filter((r) => r.content_id === id && r.status === "publicado");
   const pub = publicados[0];
   const confirmado = (slot && slot.status === "publicado") || !!pub;
-  const passos = passosPostagem(slot, !!slot?.voz);
+  const noBuffer = mk.postagem ? (JSON.parse((await texto(`${base()}/memory/posts_agendados.json`)) || "{}")[id] || {}) : {};
+  const sozinho = slot?.status === "agendado" && noBuffer.quando;
+  const passos = passosPostagem(slot, !!slot?.voz, mk.video ? "TikTok" : "Instagram");
   const marcados = lerCheck(id);
   const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && !emRevisao;
   const quandoPub = pub ? new Date(pub.published_at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   const blocoChecklist = !mostrarChecklist ? "" :
-    `<div class="checklist" id="checklist"><h3>${anuncio ? "Checklist para subir o anúncio" : "Checklist para postar"}</h3>` +
-    (confirmado ?
+    `<div class="checklist" id="checklist"><h3>${anuncio ? "Checklist para subir o anúncio" : sozinho ? "Postagem automática" : "Checklist para postar"}</h3>` +
+    (sozinho ?
+      `<p class="confirmado">🗓 O agente posta sozinho no TikTok em <strong>${esc(new Date(noBuffer.quando).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}</strong>. Você não precisa fazer nada.</p><p class="nota">Desistiu? Apague o post no aplicativo do Buffer; o vídeo volta para cá.</p>` :
+      confirmado && mk.postagem ?
+      `<p class="confirmado">✅ <strong>Publicado no TikTok.</strong>${/^https:\/\/(www\.)?tiktok\.com\//.test(noBuffer.link || "") ? ` <a href="${esc(noBuffer.link)}" target="_blank" rel="noopener noreferrer">Ver no TikTok</a>` : ""}</p>` :
+      confirmado ?
       `<p class="confirmado">✅ <strong>Publicado</strong>${quandoPub ? ` em ${esc(quandoPub)}` : ""}, confirmado pela coleta.` +
       (pub?.permalink && /^https:\/\/www\.instagram\.com\//.test(pub.permalink) ? ` <a href="${esc(pub.permalink)}" target="_blank" rel="noopener noreferrer">Ver no Instagram</a>` : "") + `</p>` :
-      `<ul>${passos.map(([k, t]) => `<li><label><input type="checkbox" data-passo="${k}"${marcados[k] ? " checked" : ""}> ${esc(t)}</label></li>`).join("")}</ul>` +
-      `<p class="nota" id="aviso-postado"${marcados.postado ? "" : " hidden"}>${anuncio ? "Marcado como enviado ao Gerenciador neste aparelho. Os resultados aparecem em Números, junto com os outros anúncios." : "Marcado como postado neste aparelho. A coleta confirma sozinha na manhã seguinte (ela reconhece o post pela legenda)."}</p>`) +
+      (noBuffer.erro ? `<p class="alerta">⚠ Não saiu sozinho: ${esc(noBuffer.erro)} Poste à mão.</p>` : "") + `<ul>${passos.map(([k, t]) => `<li><label><input type="checkbox" data-passo="${k}"${marcados[k] ? " checked" : ""}> ${esc(t)}</label></li>`).join("")}</ul>` +
+      `<p class="nota" id="aviso-postado"${marcados.postado ? "" : " hidden"}>${anuncio ? "Marcado como enviado ao Gerenciador neste aparelho. Os resultados aparecem em Números, junto com os outros anúncios." : mk.video ? "Marcado como postado neste aparelho." : "Marcado como postado neste aparelho. A coleta confirma sozinha na manhã seguinte (ela reconhece o post pela legenda)."}</p>`) +
     `</div>`;
 
   tela.innerHTML =
@@ -504,7 +510,7 @@ async function telaPeca(id) {
     `</section>` +
     `<section class="cartao"><details${slot?.status === "revisar_texto" ? " open" : ""}><summary><h2>Peça completa (ideia, briefing e revisão do crítico)</h2></summary><div class="md">${MD.render(doc)}</div></details></section>`;
 
-  if (emRevisao) ligarRevisao(slot, doc, mk.video);
+  if (emRevisao) ligarRevisao(slot, doc, mk.video, !!mk.postagem);
 
   const marcar = (k) => { gravarCheck(id, k, true); const cb = tela.querySelector(`[data-passo="${k}"]`); if (cb) cb.checked = true; };
   tela.querySelectorAll("[data-passo]").forEach((cb) => (cb.onchange = () => {
