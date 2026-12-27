@@ -569,25 +569,50 @@ async function telaPeca(id) {
 
 // ---------- ideias de vídeo: o agente propõe, você escolhe; você manda uma ideia, ele opina ----------
 
+const MARCADOR_ROTEIRO = "=== ROTEIRO EDITADO ===";   // igual ao src/roteiros.py do agente
+function lerRoteiro(t) {
+  const sec = (nome) => { const l = t.split("\n"), i = l.findIndex((x) => x.trim() === "## " + nome); if (i < 0) return ""; const f = l.findIndex((x, j) => j > i && x.startsWith("## ")); return l.slice(i + 1, f < 0 ? undefined : f).join("\n").trim(); };
+  if (!t || !sec("Roteiro")) return null;
+  return { nota: Number(t.match(/^Nota: (\d+)/m)?.[1]) || null, hist: (t.match(/^Histórico: (.+)$/m)?.[1] || "").trim(), porque: sec("Por que essa nota"), subir: sec("Para subir a nota"),
+    capa: sec("Capa"), texto: sec("Roteiro"), tela: sec("Na tela"), sugestao: sec("Minha sugestão"), fontes: sec("Fontes e contas") };
+}
+const tempoFala = (t) => { const n = t.trim().split(/\s+/).filter(Boolean).length, s = Math.round(n / 2.6); return `${n} palavras, uns ${s} segundos de vídeo` + (n > 190 ? ". Está comprido: tente até 190 palavras." : n < 155 ? ". Está curto: precisa passar de 1 minuto." : "."); };
+const chaveRascunho = (id) => `agente.rascunho.${cfg.marca}.${id}`;
+const lerRascunho = (id, original) => { try { const x = JSON.parse(localStorage.getItem(chaveRascunho(id)) || "null"); return x && x.de === original ? x.texto : null; } catch { return null; } };
+
 async function telaIdeias() {
   const lista = csv(await texto(`${base()}/memory/content_ideas.csv`)).reverse();
-  const conversa = Object.fromEntries(await Promise.all(lista.map(async (i) => [i.idea_id, await texto(`${base()}/memory/ideias/${i.idea_id}.md`)])));
+  const ler = async (fim) => Object.fromEntries(await Promise.all(lista.map(async (i) => [i.idea_id, await texto(`${base()}/memory/ideias/${i.idea_id}${fim}`)])));
+  const conversa = await ler(".md"), rot = await ler(".roteiro.md");
+  for (const k in rot) rot[k] = lerRoteiro(rot[k]);
   const novas = lista.filter((i) => i.status === "nova");
   const minhas = novas.filter((i) => conversa[i.idea_id]), propostas = novas.filter((i) => !conversa[i.idea_id]);
   const aprovadas = lista.filter((i) => ["aprovada", "selecionada"].includes(i.status));
   const hora = (e) => new Date(e.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
   const aviso = (k, t) => { const e = lerEnvio(k), on = e && Date.now() - e.em < 20 * 60e3; return `<p class="enviado" data-aviso="${k}"${on ? "" : " hidden"}>${on ? `⏳ Enviado às ${hora(e)}. ${t}` : ""}</p>`; };
   const fila = " Se o agente estiver fazendo um vídeo, ele termina primeiro.";
-  const T = { _opiniao: "A opinião chega em 5 a 10 minutos (toque em ↻)." + fila, _escolhas: "O calendário muda em uns 2 minutos (toque em ↻)." + fila, _mais: "As ideias novas chegam em 5 a 15 minutos (toque em ↻)." + fila };
-  const cartao = (i) => `<li class="ideia"><strong>${esc(i.angle)}</strong>` +
+  const T = { _opiniao: "A resposta, com o roteiro e a nota, chega em 5 a 15 minutos (toque em ↻)." + fila, _escolhas: "O calendário muda em uns 2 minutos (toque em ↻)." + fila, _mais: "As ideias novas chegam em 5 a 15 minutos (toque em ↻)." + fila };
+  const bloco = (nome, t) => (t ? `<details><summary>${nome}</summary><div class="md">${MD.render(t)}</div></details>` : "");
+  const roteiro = (id, x) => {
+    const rasc = lerRascunho(id, x.texto), atual = rasc ?? x.texto;
+    return `<div class="nota-agente ${x.nota >= 7 ? "boa" : ""}"><span class="nota-num">${x.nota ?? "—"}</span><span>Nota do agente, de 1 a 10${x.hist.includes("→") ? `<small>Suas versões: ${esc(x.hist)}</small>` : ""}</span></div>` +
+      bloco("Por que essa nota", x.porque) + bloco("O que faria a nota subir", x.subir) +
+      `<form class="form-revisao roteiro" data-roteiro="${esc(id)}"><label>Roteiro (pode mudar o que quiser)<textarea name="roteiro" rows="14" required maxlength="4000">${esc(atual)}</textarea></label><p class="nota" data-tempo>${tempoFala(atual)}</p>` +
+      `<label>Recado para o agente (opcional)<textarea name="texto" rows="2" maxlength="1500" placeholder="Ex.: deixa o final mais engraçado"></textarea></label>` +
+      `<button class="botao" type="submit">Enviar e receber nova nota</button><button class="botao secundario" type="button" data-voltar${atual === x.texto ? " hidden" : ""}>Desfazer minhas mudanças</button></form>` +
+      (x.sugestao ? `<details><summary>Versão sugerida pelo agente</summary><div class="md">${MD.render(x.sugestao)}</div><button class="botao secundario" type="button" data-usar="${esc(id)}">Usar esta versão</button></details>` : "") +
+      bloco("Título da capa", x.capa) + bloco("O que aparece na tela", x.tela) + bloco("Fontes e contas", x.fontes);
+  };
+  const cartao = (i) => { const id = i.idea_id, x = rot[id]; return `<li class="ideia"><strong>${esc(i.angle)}</strong>` +
     (i.hook_draft ? `<p class="gancho">“${esc(i.hook_draft)}”</p>` : "") + (i.notes ? `<p class="nota">${esc(i.notes)}</p>` : "") +
-    (conversa[i.idea_id] ? `<details open><summary>Conversa com o agente</summary><div class="md">${MD.render(conversa[i.idea_id])}</div></details>` : "") +
+    (x ? roteiro(id, x) : "") +
+    (conversa[i.idea_id] ? `<details${x ? "" : " open"}><summary>Conversa com o agente</summary><div class="md">${MD.render(conversa[i.idea_id])}</div></details>` : "") +
     `<div class="escolha"><label><input type="radio" name="${esc(i.idea_id)}" value="+"> 👍 Quero</label><label><input type="radio" name="${esc(i.idea_id)}" value="-"> 👎 Não quero</label></div>` +
-    `<details class="responder"><summary>${conversa[i.idea_id] ? "Responder" : "Comentar esta ideia"}</summary><form class="form-revisao" data-ideia="${esc(i.idea_id)}"><label>Sua mensagem<textarea name="texto" rows="3" required maxlength="1500"></textarea></label><button class="botao secundario" type="submit">Enviar</button></form></details></li>`;
+    (x ? "</li>" : `<p><button class="botao secundario" type="button" data-pedir="${esc(id)}">Ver o roteiro e a nota</button></p><details class="responder"><summary>${conversa[i.idea_id] ? "Responder" : "Comentar esta ideia"}</summary><form class="form-revisao" data-ideia="${esc(i.idea_id)}"><label>Sua mensagem<textarea name="texto" rows="3" required maxlength="1500"></textarea></label><button class="botao secundario" type="submit">Enviar</button></form></details></li>`); };
   tela.innerHTML =
     `<p><a href="#inicio" class="voltar">← Início</a></p>` +
     `<section class="cartao"><h2>Tenho uma ideia</h2><form class="form-revisao" data-ideia=""><label>Conte do seu jeito<textarea name="texto" rows="4" required maxlength="1500" placeholder="Ex.: e se a gente mostrasse…? O que você acha?"></textarea></label>` +
-    `<p class="nota">O agente pesquisa se a ideia já está batida, diz se vale a pena e como faria. Nada vira vídeo sem você aprovar.</p><button class="botao" type="submit">Pedir opinião</button></form>${aviso("_opiniao", T._opiniao)}</section>` +
+    `<p class="nota">O agente pesquisa se a ideia já está batida, escreve um roteiro para você editar e dá uma nota de 1 a 10. Nada vira vídeo sem você aprovar.</p><button class="botao" type="submit">Pedir opinião</button></form>${aviso("_opiniao", T._opiniao)}</section>` +
     (minhas.length ? `<section class="cartao"><h2>Em conversa <span class="contador">${minhas.length}</span></h2><ul class="lista">${minhas.map(cartao).join("")}</ul></section>` : "") +
     `<section class="cartao"><h2>Ideias do agente <span class="contador">${propostas.length}</span></h2>` +
     (propostas.length ? `<ul class="lista">${propostas.map(cartao).join("")}</ul>` : '<p class="vazio">Nenhuma ideia esperando você.</p>') +
@@ -611,12 +636,34 @@ async function telaIdeias() {
     const t = f.texto.value.trim(), peca = f.dataset.ideia;
     if (t && await mandar("_opiniao", f.querySelector("button"), "agente-claude.yml", { rotina: "opiniao", texto: t, ...(peca ? { peca } : {}) })) f.texto.value = "";
   }));
+  tela.querySelectorAll("[data-pedir]").forEach((b) => (b.onclick = () => mandar("_opiniao", b, "agente-claude.yml", { rotina: "opiniao", peca: b.dataset.pedir, texto: "Quero ver o roteiro completo desta ideia e a sua nota." })));
+  tela.querySelectorAll("form[data-roteiro]").forEach((f) => {
+    const id = f.dataset.roteiro, original = rot[id].texto, campo = f.roteiro, voltar = f.querySelector("[data-voltar]");
+    const mudou = () => {
+      f.querySelector("[data-tempo]").textContent = tempoFala(campo.value); voltar.hidden = campo.value === original;
+      if (campo.value === original) localStorage.removeItem(chaveRascunho(id)); else localStorage.setItem(chaveRascunho(id), JSON.stringify({ de: original, texto: campo.value }));
+    };
+    campo.oninput = mudou;
+    voltar.onclick = () => { campo.value = original; mudou(); };
+    const usar = tela.querySelector(`[data-usar="${id}"]`);
+    if (usar) usar.onclick = () => { campo.value = rot[id].sugestao; mudou(); campo.scrollIntoView({ block: "center" }); };
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const novo = campo.value.trim(), recado = f.texto.value.trim(), editou = novo !== original;
+      if (!editou && !recado) { alert("Mude alguma coisa no roteiro ou escreva um recado para o agente."); return; }
+      await mandar("_opiniao", f.querySelector("button"), "agente-claude.yml", { rotina: "opiniao", peca: id, texto: editou ? `${recado || "Editei o roteiro."}\n${MARCADOR_ROTEIRO}\n${novo}` : recado });
+    };
+  });
   $("#mais").onclick = () => mandar("_mais", $("#mais"), "agente-claude.yml", { rotina: "ideias" });
   const be = $("#enviar-escolhas");
   if (!be) return;
   const marcadas = () => [...tela.querySelectorAll(".escolha input:checked")].map((x) => x.value + x.name);
   tela.querySelectorAll(".escolha input").forEach((x) => (x.onchange = () => { const n = marcadas().length; be.disabled = false; be.hidden = !n; be.textContent = `Enviar ${n} escolha${n > 1 ? "s" : ""}`; }));
-  be.onclick = () => mandar("_escolhas", be, "controle.yml", { acao: "ideias", peca: marcadas().join(",") });
+  be.onclick = () => {
+    const soltas = marcadas().filter((v) => v[0] === "+" && rot[v.slice(1)] && lerRascunho(v.slice(1), rot[v.slice(1)].texto) !== null);
+    if (soltas.length && !confirm("Você mudou o roteiro e ainda não recebeu a resposta. O vídeo vai usar a última versão que o agente respondeu, sem essas mudanças. Aprovar assim mesmo?")) return;
+    return mandar("_escolhas", be, "controle.yml", { acao: "ideias", peca: marcadas().join(",") });
+  };
 }
 
 async function telaPedir() {
