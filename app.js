@@ -607,7 +607,7 @@ async function telaIdeias() {
     (i.hook_draft ? `<p class="gancho">“${esc(i.hook_draft)}”</p>` : "") + (i.notes ? `<p class="nota">${esc(i.notes)}</p>` : "") +
     (x ? roteiro(id, x) : "") +
     (conversa[i.idea_id] ? `<details${x ? "" : " open"}><summary>Conversa com o agente</summary><div class="md">${MD.render(conversa[i.idea_id])}</div></details>` : "") +
-    `<div class="escolha"><label><input type="radio" name="${esc(i.idea_id)}" value="+"> 👍 Quero</label><label><input type="radio" name="${esc(i.idea_id)}" value="-"> 👎 Não quero</label></div>` +
+    (i.status === "selecionada" ? "" : `<div class="escolha">${i.status === "aprovada" ? "" : `<label><input type="radio" name="${esc(i.idea_id)}" value="+"> 👍 Quero</label>`}<label><input type="radio" name="${esc(i.idea_id)}" value="-"> 👎 ${i.status === "aprovada" ? "Desistir desta ideia" : "Não quero"}</label></div>`) +
     (x ? "</li>" : `<p><button class="botao secundario" type="button" data-pedir="${esc(id)}">Ver o roteiro e a nota</button></p><details class="responder"><summary>${conversa[i.idea_id] ? "Responder" : "Comentar esta ideia"}</summary><form class="form-revisao" data-ideia="${esc(i.idea_id)}"><label>Sua mensagem<textarea name="texto" rows="3" required maxlength="1500"></textarea></label><button class="botao secundario" type="submit">Enviar</button></form></details></li>`); };
   tela.innerHTML =
     `<p><a href="#inicio" class="voltar">← Início</a></p>` +
@@ -617,8 +617,8 @@ async function telaIdeias() {
     `<section class="cartao"><h2>Ideias do agente <span class="contador">${propostas.length}</span></h2>` +
     (propostas.length ? `<ul class="lista">${propostas.map(cartao).join("")}</ul>` : '<p class="vazio">Nenhuma ideia esperando você.</p>') +
     `<p><button class="botao secundario" id="mais">Pedir mais ideias</button></p>${aviso("_mais", T._mais)}</section>` +
-    (aprovadas.length ? `<section class="cartao"><h2>Aprovadas <span class="contador">${aprovadas.length}</span></h2><ul class="lista">${aprovadas.map((i) => `<li class="ideia"><strong>${esc(i.angle)}</strong><span class="item-sub">${i.status === "selecionada" ? "Já está no calendário" : "Na fila"}</span></li>`).join("")}</ul></section>` : "") +
-    (novas.length ? `<div class="barra-escolhas"><button class="botao" id="enviar-escolhas" hidden></button>${aviso("_escolhas", T._escolhas)}</div>` : "");
+    (aprovadas.length ? `<section class="cartao"><h2>Aprovadas <span class="contador">${aprovadas.length}</span></h2><ul class="lista">${aprovadas.map((i) => `<li><details class="ideia aprovada"><summary><strong>${esc(i.angle)}</strong><span class="item-sub">${i.status === "selecionada" ? "Já está no calendário" : "Na fila"} · ${rot[i.idea_id] ? `nota ${rot[i.idea_id].nota}, toque para ver o roteiro` : "toque para pedir o roteiro"}</span></summary><ul class="lista">${cartao(i)}</ul></details></li>`).join("")}</ul></section>` : "") +
+    (novas.length || aprovadas.length ? `<div class="barra-escolhas"><button class="botao" id="enviar-escolhas" hidden></button>${aviso("_escolhas", T._escolhas)}</div>` : "");
 
   const mandar = async (k, botao, arquivo, inputs) => {
     const rot = botao.textContent;
