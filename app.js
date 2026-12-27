@@ -464,6 +464,7 @@ async function telaPeca(id) {
   const confirmado = (slot && slot.status === "publicado") || !!pub;
   const noBuffer = mk.postagem ? (JSON.parse((await texto(`${base()}/memory/posts_agendados.json`)) || "{}")[id] || {}) : {};
   const sozinho = slot?.status === "agendado" && noBuffer.quando;
+  const envioHorario = lerEnvio("horario:" + id), horarioRecente = envioHorario && Date.now() - envioHorario.em < 15 * 60e3;
   const passos = passosPostagem(slot, !!slot?.voz, mk.video ? "TikTok" : "Instagram");
   const marcados = lerCheck(id);
   const mostrarChecklist = slot && !["cancelado"].includes(slot.status) && !emRevisao;
@@ -471,7 +472,10 @@ async function telaPeca(id) {
   const blocoChecklist = !mostrarChecklist ? "" :
     `<div class="checklist" id="checklist"><h3>${anuncio ? "Checklist para subir o anúncio" : sozinho ? "Postagem automática" : "Checklist para postar"}</h3>` +
     (sozinho ?
-      `<p class="confirmado">🗓 O agente posta sozinho no TikTok em <strong>${esc(new Date(noBuffer.quando).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}</strong>. Você não precisa fazer nada.</p><p class="nota">Desistiu? Apague o post no aplicativo do Buffer; o vídeo volta para cá.</p>` :
+      `<p class="confirmado">🗓 O agente posta sozinho no TikTok em <strong>${esc(new Date(noBuffer.quando).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}</strong>. Você não precisa fazer nada.</p>` +
+      `<form class="form-revisao" id="f-horario"><button class="botao" type="button" id="postar-agora">Postar agora</button><label>Ou escolha outro horário<input type="datetime-local" name="quando" required></label><button class="botao secundario" type="submit">Mudar o horário</button></form>` +
+      `<p class="enviado" id="horario-enviado"${horarioRecente ? "" : " hidden"}>${horarioRecente ? "⏳ Pedido enviado às " + new Date(envioHorario.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + ". Toque em ↻ para conferir." : ""}</p>` +
+      `<p class="nota">Se este vídeo sair um dia ou mais antes, os próximos andam junto no calendário. Desistiu dele? Apague o post no aplicativo do Buffer; o vídeo volta para cá.</p>` :
       confirmado && mk.postagem ?
       `<p class="confirmado">✅ <strong>Publicado no TikTok.</strong>${/^https:\/\/(www\.)?tiktok\.com\//.test(noBuffer.link || "") ? ` <a href="${esc(noBuffer.link)}" target="_blank" rel="noopener noreferrer">Ver no TikTok</a>` : ""}</p>` :
       confirmado ?
@@ -517,6 +521,25 @@ async function telaPeca(id) {
     gravarCheck(id, cb.dataset.passo, cb.checked);
     if (cb.dataset.passo === "postado") $("#aviso-postado").hidden = !cb.checked;
   }));
+  if (sozinho) {
+    const pedir = async (b, quando, texto) => {
+      const rot = b.textContent;
+      b.disabled = true; b.textContent = "Enviando…";
+      try {
+        await disparar("controle.yml", { acao: "postar_antes", marca: cfg.marca, peca: id, quando });
+        localStorage.setItem(chaveEnvio("horario:" + id), JSON.stringify({ oque: "horário", arquivo: "controle.yml", em: Date.now() }));
+        b.textContent = "Enviado ✓";
+        const av = $("#horario-enviado"); av.hidden = false; av.textContent = `✅ Pedido enviado. ${texto}`;
+      } catch (e) { b.disabled = false; b.textContent = rot; alert(e.message); }
+    };
+    $("#postar-agora").onclick = () => { if (confirm("Postar este vídeo no TikTok agora?")) pedir($("#postar-agora"), "agora", "O vídeo sai em uns 15 minutos. Se o agente estiver fazendo outro vídeo, ele termina primeiro."); };
+    $("#f-horario").onsubmit = (ev) => {
+      ev.preventDefault();
+      const v = ev.target.quando.value;
+      if (new Date(v).getTime() < Date.now() + 20 * 60e3) { alert("Escolha um horário daqui a pelo menos 20 minutos, ou toque em Postar agora."); return; }
+      pedir(ev.target.querySelector("[type=submit]"), v, "O horário muda em uns 2 minutos (toque em ↻).");
+    };
+  }
   if (podeGerarVoz) $("#gerar-voz").onclick = async () => {
     const b = $("#gerar-voz");
     if (slot.voz && !confirm(`Gerar a voz de ${id} de novo? Usa créditos do ElevenLabs e o vídeo volta para você aprovar.`)) return;
