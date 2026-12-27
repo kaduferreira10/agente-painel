@@ -665,7 +665,30 @@ async function telaPedir() {
   };
 }
 
+async function telaNumerosVideos(mk) {
+  const [cal, reg, rot] = await Promise.all([calendario(),
+    texto(`${base()}/memory/posts_agendados.json`).then((t) => JSON.parse(t || "{}")),
+    texto(`${base()}/memory/_rotinas.json`).then((t) => JSON.parse(t || "{}"))]);
+  const saiu = Object.entries(reg).filter(([, x]) => x.saiu).sort((a, b) => b[1].saiu.localeCompare(a[1].saiu))
+    .map(([id, x]) => ({ id, ...x, n: x.numeros, tema: (cal.find((c) => c.content_id === id)?.notes || "").split(" | ")[0].replace(/^I\d+ · /, "") }));
+  const com = saiu.filter((v) => v.n), soma = (k) => com.reduce((t, v) => t + (v.n[k] || 0), 0);
+  const falha = rot.numeros && !rot.numeros.ok;
+  tela.innerHTML = `<section class="cartao"><h2>Números no TikTok</h2>` +
+    (falha ? `<p class="alerta">⚠ Não consegui ler os números: ${esc(rot.numeros.detalhe)}</p>` : "") +
+    (com.length ? `<div class="destaques">` + [["views", "visualizações"], ["likes", "curtidas"], ["comments", "comentários"], ["shares", "compartilhamentos"]]
+      .map(([k, nome]) => `<div class="destaque"><span class="destaque-num">${fmtInt(soma(k))}</span><span class="destaque-rot">${nome}</span></div>`).join("") + `</div>` :
+      `<p class="vazio">Ainda sem números. O Buffer leva até um dia para mostrar os de um vídeo novo.</p>`) +
+    `<p class="nota">Atualiza uma vez por dia, então pode estar atrás do que o TikTok mostra.</p></section>` +
+    (saiu.length ? `<section class="cartao"><h2>Cada vídeo</h2><ul class="lista">` + saiu.map((v) =>
+      `<li><a class="item" href="#peca/${esc(v.id)}"><strong>${esc(v.tema || v.id)}</strong><span class="item-sub">${v.n ?
+        `${fmtInt(v.n.views || 0)} visualizações · ${fmtInt(v.n.likes || 0)} curtidas · ${fmtInt(v.n.comments || 0)} comentários` + (v.n.avg_watch_time_s ? ` · ${String(v.n.avg_watch_time_s).replace(".", ",")} s assistidos em média` : "") :
+        "esperando os primeiros números"}</span></a></li>`).join("") + `</ul></section>` : "") +
+    `<section class="cartao"><h2>O que o agente está aprendendo</h2><p>${com.length < 10 ? `Com ${com.length} vídeo${com.length === 1 ? "" : "s"}, ele só observa. A partir de 10, passa a seguir mais o que funciona.` : "Ele já compara os vídeos e segue mais o que funciona."}</p><p><a class="botao secundario" href="#relatorios">Ver resumos da semana</a></p></section>`;
+}
+
 async function telaNumeros() {
+  const mk = await info();
+  if (mk.postagem) return telaNumerosVideos(mk);
   const [conta, ads] = await Promise.all([
     texto(`${base()}/memory/account_metrics.csv`).then(csv),
     texto(`${base()}/memory/ads_metrics.csv`).then(csv),
@@ -782,7 +805,7 @@ const ROTAS = { inicio: telaInicio, calendario: telaCalendario, numeros: telaNum
 async function rotear() {
   const [aba, arg, pagina] = location.hash.replace(/^#/, "").split("/");
   // link dos avisos: #peca/BR-02/curiosidades abre já na página certa
-  if (["peca", "ideias"].includes(aba) && /^[a-z0-9][a-z0-9-]*$/.test(pagina || "") && pagina !== cfg.marca && cfg.token && (await marcas().catch(() => [])).includes(pagina)) trocarMarca(pagina);
+  if (["peca", "ideias", "relatorios"].includes(aba) && /^[a-z0-9][a-z0-9-]*$/.test(pagina || "") && pagina !== cfg.marca && cfg.token && (await marcas().catch(() => [])).includes(pagina)) trocarMarca(pagina);
   const atual = aba === "peca" ? "calendario" : aba === "relatorio" ? "relatorios" : ["pedir", "ideias"].includes(aba) ? "inicio" : (aba || "inicio");
   document.querySelectorAll("#abas button").forEach((b) => {
     if (b.dataset.aba === atual) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");

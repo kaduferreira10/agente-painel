@@ -55,7 +55,7 @@ main { padding: 12px; max-width: 720px; margin: 0 auto; outline: none; }
 .ok { color: var(--ok); }
 
 .lista { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.item { width: 100%; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid var(--linha); border-radius: 12px; padding: 10px 12px; display: grid; gap: 3px; cursor: pointer; min-height: 44px; }
+.item { width: 100%; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid var(--linha); border-radius: 12px; padding: 10px 12px; display: grid; gap: 3px; cursor: pointer; text-decoration: none; min-height: 44px; }
 .item:active { background: var(--fundo); }
 .item-topo { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .selos { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
