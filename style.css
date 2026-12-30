@@ -170,6 +170,10 @@ h3.original { border-top: 1px solid var(--linha); padding-top: 12px; }
 .ideia .gancho { margin: 6px 0; font-style: italic; }
 .ideia .nota, .ideia details { margin: 6px 0; }
 .ideia .item-sub { display: block; }
+.ficha { margin: 8px 0; }
+.ficha dt { font-size: .85rem; font-weight: 700; }
+.ficha dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+.motivo { margin: 6px 0 10px; }
 .aprovada .ideia { border: 0; padding: 8px 0 0; }
 .aprovada .ideia > strong { display: none; }
 .escolha { display: flex; gap: 8px; margin: 10px 0 6px; }
