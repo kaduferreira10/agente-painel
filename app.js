@@ -605,6 +605,14 @@ const fichaIdeia = (n) => { const p = n.split(" | "); return p.length < 2 ? `<p 
 const chaveRascunho = (id) => `agente.rascunho.${cfg.marca}.${id}`;
 const lerRascunho = (id, original) => { try { const x = JSON.parse(localStorage.getItem(chaveRascunho(id)) || "null"); return x && x.de === original ? x.texto : null; } catch { return null; } };
 
+// o que pedir ao agente: [botão, orientação que vai no pedido ("" = ele varia os assuntos)]
+const TIPOS_IDEIA = [
+  ["Geral", ""],
+  ["Histórias de cidades", "Só histórias verdadeiras de cidades brasileiras (assunto cidade), de regiões diferentes."],
+  ["Curiosidades", "Só curiosidades reais com narrador, de áreas diferentes. Sem novela, sem polêmica e sem história de cidade."],
+  ["Mais de 1 personagem", "Só histórias com dois ou três personagens conversando (assunto novela), com conflitos, lugares e estruturas diferentes entre si."],
+];
+
 async function telaIdeias() {
   const lista = csv(await texto(`${base()}/memory/content_ideas.csv`)).reverse();
   const ler = async (fim) => Object.fromEntries(await Promise.all(lista.map(async (i) => [i.idea_id, await texto(`${base()}/memory/ideias/${i.idea_id}${fim}`)])));
@@ -641,7 +649,8 @@ async function telaIdeias() {
     (minhas.length ? `<section class="cartao"><h2>Em conversa <span class="contador">${minhas.length}</span></h2><ul class="lista">${minhas.map(cartao).join("")}</ul></section>` : "") +
     `<section class="cartao"><h2>Ideias do agente <span class="contador">${propostas.length}</span></h2>` +
     (propostas.length ? `<ul class="lista">${propostas.map(cartao).join("")}</ul>` : '<p class="vazio">Nenhuma ideia esperando você.</p>') +
-    `<p><button class="botao secundario" id="mais">Pedir mais ideias</button></p>${aviso("_mais", T._mais)}</section>` +
+    `<form class="form-revisao" id="pedir-ideias"><h3>Pedir mais ideias</h3><div class="tipos" role="radiogroup" aria-label="Tipo de ideia">${TIPOS_IDEIA.map(([n], k) => `<label><input type="radio" name="tipo" value="${k}"${k ? "" : " checked"}> ${esc(n)}</label>`).join("")}</div>` +
+    `<label>Quer dizer mais alguma coisa? (opcional)<input type="text" name="extra" maxlength="300" placeholder="Ex.: cidades do Nordeste"></label><button class="botao secundario" type="submit">Pedir 6 ideias</button></form>${aviso("_mais", T._mais)}</section>` +
     (aprovadas.length ? `<section class="cartao"><h2>Aprovadas <span class="contador">${aprovadas.length}</span></h2><ul class="lista">${aprovadas.map((i) => `<li><details class="ideia aprovada"><summary><strong>${esc(i.angle)}</strong><span class="item-sub">${i.status === "selecionada" ? "Já está no calendário" : "Na fila"} · ${rot[i.idea_id] ? `nota ${rot[i.idea_id].nota}, toque para ver o roteiro` : "toque para pedir o roteiro"}</span></summary><ul class="lista">${cartao(i)}</ul></details></li>`).join("")}</ul></section>` : "") +
     (novas.length || aprovadas.length ? `<div class="barra-escolhas"><button class="botao" id="enviar-escolhas" hidden></button>${aviso("_escolhas", T._escolhas)}</div>` : "");
 
@@ -679,7 +688,12 @@ async function telaIdeias() {
       await mandar("_opiniao", f.querySelector("button"), "agente-claude.yml", { rotina: "opiniao", peca: id, texto: editou ? `${recado || "Editei o roteiro."}\n${MARCADOR_ROTEIRO}\n${novo}` : recado });
     };
   });
-  $("#mais").onclick = () => mandar("_mais", $("#mais"), "agente-claude.yml", { rotina: "ideias" });
+  $("#pedir-ideias").onsubmit = (ev) => {
+    ev.preventDefault();
+    const f = ev.target, tipo = TIPOS_IDEIA[f.tipo.value][1], extra = f.extra.value.trim();
+    const pedido = tipo && extra ? `${tipo} Ele também escreveu, e isto vale mais: ${extra}` : tipo || extra;
+    return mandar("_mais", f.querySelector("button"), "agente-claude.yml", { rotina: "ideias", ...(pedido ? { pedido } : {}) });
+  };
   const be = $("#enviar-escolhas");
   if (!be) return;
   const marcadas = () => [...tela.querySelectorAll(".escolha input:checked")].map((x) => x.value + x.name);
